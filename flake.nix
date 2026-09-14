@@ -30,7 +30,7 @@
             UV_PYTHON = "${pkgs.python312}/bin/python3";
             UV_PYTHON_DOWNLOADS = "never";
           }
-          // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+          // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             # PyPI manylinux wheels (numpy) load libstdc++ and zlib, which the
             # Nix python does not have on its library path.
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
