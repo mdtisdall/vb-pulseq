@@ -4,7 +4,16 @@ version = "0.1.0"
 description = "Pulseq sequences written with pypulseq"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pypulseq>=1.5.0.post1",
+]
+
+[project.scripts]
+se-slice-fid = "vb_pulseq.spin_echo:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
