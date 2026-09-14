@@ -23,6 +23,13 @@ this project:
   `nix develop --command scripts/check`
 - Dependency sync, one time in each new worktree, before sub-agents start:
   `nix develop --command uv sync --frozen`
+- Worktrees: in `.worktrees/<short-name>` inside the main checkout (git-ignored),
+  not next to it. Run from the main checkout, with an absolute directory:
+  `bash ${CLAUDE_PLUGIN_ROOT}/skills/start-task/scripts/new-worktree.sh <type>/<short-name> "$PWD/.worktrees/<short-name>"`.
+  A relative directory is unsafe: the script checks it from the shell's
+  directory, but `git worktree add` resolves it from the main checkout.
+  Start each commit or push command with a literal `cd <worktree> &&` so that
+  the hook sees the task branch, not `main`.
 - GitHub CLI: `direnv exec . gh ...`. It uses this repository's own
   fine-grained token in the git-ignored `.envrc.local`. The permissions that
   the token needs are in `.claude/gh-token-permissions`. `git` uses SSH.
