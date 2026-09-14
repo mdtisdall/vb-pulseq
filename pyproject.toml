@@ -10,6 +10,7 @@ dependencies = [
 
 [project.scripts]
 se-slice-fid = "vb_pulseq.spin_echo:main"
+seq-report = "vb_pulseq.report:main"
 
 [build-system]
 requires = ["hatchling"]

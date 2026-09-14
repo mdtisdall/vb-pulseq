@@ -11,3 +11,6 @@ __pycache__/
 
 # Generated sequence files
 *.seq
+
+# Generated review reports
+*.report.html
