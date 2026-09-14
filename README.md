@@ -6,7 +6,7 @@ Pulseq sequences written with pypulseq.
 
 | Command | Sequence |
 |---|---|
-| `se-slice-fid [out.seq]` | Slice-selective spin echo (90°, crushed 180°) with one ADC centered on the echo. No readout or phase encoding. Siemens 3T limits; TE 20 ms, TR 500 ms, 5 mm slice. |
+| `se-slice-fid [out.seq]` | Slice-selective spin echo (90°, crushed 180°) with one ADC centered on the echo. No readout or phase encoding. Siemens 3T limits; TE 20 ms, TR 500 ms, 5 mm slice. The slice is positioned on the scanner UI: the interpreter applies the UI rotation, shift and scaling (NOPOS, NOROT and NOSCL are set to 0; FOV definition 256 × 256 × 5 mm). |
 
 ## Review report
 

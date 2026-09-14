@@ -38,6 +38,31 @@ def test_no_readout_or_phase_encoding_and_slice_refocused(seq):
     assert np.abs(k_adc[2]).max() < 1e-6  # 1/m
 
 
+def test_fov_definition(seq, params):
+    fov = seq.definitions["FOV"]
+    assert fov == pytest.approx([params.fov, params.fov, params.slice_thickness])
+
+
+def test_ui_positioning_is_enabled_from_the_first_block(seq):
+    first = seq.get_block(1)
+    assert {lab.label: lab.value for lab in first.label.values()} == {
+        flag: 0 for flag in se.UI_POSITIONING_FLAGS
+    }
+    labels = seq.evaluate_labels(evolution="blocks")
+    for flag in se.UI_POSITIONING_FLAGS:
+        assert len(labels[flag]) == len(seq.block_events)
+        assert not np.any(labels[flag])
+
+
+def test_rf_has_no_frequency_offset(seq):
+    # The interpreter derives the slice-shift frequency from Gz and the UI position.
+    for block_id in seq.block_events:
+        rf = seq.get_block(block_id).rf
+        if rf is not None:
+            assert rf.freq_offset == 0
+            assert getattr(rf, "freq_ppm", 0) == 0
+
+
 def test_short_te_is_rejected():
     with pytest.raises(ValueError, match="too short"):
         se.build_sequence(se.SpinEchoParams(te=5e-3))
@@ -46,4 +71,8 @@ def test_short_te_is_rejected():
 def test_main_writes_seq_file(tmp_path):
     out = tmp_path / "se.seq"
     se.main([str(out)])
-    assert "[BLOCKS]" in out.read_text()
+    text = out.read_text()
+    assert "[BLOCKS]" in text
+    assert "extension LABELSET" in text
+    for flag in se.UI_POSITIONING_FLAGS:
+        assert f" 0 {flag}\n" in text
