@@ -3,6 +3,11 @@
 Each repetition: 90° slice-selective excitation, slice rephaser, crusher,
 180° slice-selective refocusing pulse, matched crusher, then an ADC window
 centered on the spin echo. Only the slice (z) axis has gradients.
+
+The slice is positioned on the scanner UI. Gradients are in logical
+coordinates (z = slice) and the RF pulses have no frequency offset, so the
+interpreter applies the UI slice rotation, shift and scaling at run time. The
+first block sets the NOPOS, NOROT and NOSCL flags to 0 to record that intent.
 """
 
 import argparse
@@ -10,6 +15,10 @@ import math
 from dataclasses import dataclass
 
 import pypulseq as pp
+
+# Label flags that, when 1, make the interpreter ignore the UI FOV position,
+# rotation or scaling.
+UI_POSITIONING_FLAGS = ("NOPOS", "NOROT", "NOSCL")
 
 
 def prisma_system() -> pp.Opts:
@@ -31,6 +40,7 @@ class SpinEchoParams:
     te: float = 20e-3  # s
     tr: float = 500e-3  # s
     slice_thickness: float = 5e-3  # m
+    fov: float = 256e-3  # m, in-plane; only the FOV definition for the scanner UI uses it
     rf_duration: float = 3e-3  # s, both pulses
     time_bw_product: float = 4.0
     crusher_cycles: float = 4.0  # phase cycles across the slice, each crusher
@@ -129,11 +139,18 @@ def build_sequence(
     if tr_fill > 0:
         blocks.append((pp.make_delay(tr_fill),))
 
-    for _ in range(params.num_repetitions):
-        for block in blocks:
-            seq.add_block(*block)
+    # Flags persist until set again, so setting them once in the first block
+    # covers the whole sequence.
+    ui_positioning = [
+        pp.make_label(label=flag, type="SET", value=False) for flag in UI_POSITIONING_FLAGS
+    ]
+    for rep in range(params.num_repetitions):
+        for i, block in enumerate(blocks):
+            labels = ui_positioning if rep == 0 and i == 0 else []
+            seq.add_block(*block, *labels)
 
     seq.set_definition("Name", "se_slice_fid")
+    seq.set_definition("FOV", [params.fov, params.fov, params.slice_thickness])
     seq.set_definition("TE", params.te)
     seq.set_definition("TR", params.tr)
     seq.set_definition("SliceThickness", params.slice_thickness)
