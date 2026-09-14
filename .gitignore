@@ -2,6 +2,8 @@
 .direnv/
 .envrc.local
 .envrc.local.*
+# One git worktree for each task (dev-workflow start-task)
+.worktrees/
 
 # Python and uv
 .venv/
@@ -14,6 +16,3 @@ __pycache__/
 
 # Generated review reports
 *.report.html
-
-# Task worktrees (dev-workflow start-task), inside the main checkout
-.worktrees/
