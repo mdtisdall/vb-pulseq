@@ -5,7 +5,7 @@ import re
 import pypulseq as pp
 import pytest
 
-from vb_pulseq import report, spin_echo
+from vb_pulseq import column, report, spin_echo
 
 
 @pytest.fixture(scope="module")
@@ -223,3 +223,112 @@ def test_pulse_without_slice_thickness_definition(tmp_path):
     page = out.read_text()
     assert "<td>no SliceThickness definition</td>" in page
     assert 'id="pulse-chart-0"' in page
+
+
+@pytest.fixture(scope="module")
+def default_seq():
+    return spin_echo.build_sequence()
+
+
+@pytest.fixture(scope="module")
+def column_payload(default_seq):
+    return report.column_data(default_seq)
+
+
+def test_column_data_for_spin_echo(column_payload, default_seq):
+    data = column_payload
+    assert data["reason"] is None
+    assert data["nominal_mm"] == pytest.approx(5)
+    assert data["excitation"]["axis"] == "z"
+    assert data["refocusing"]["axis"] == "y"
+    for axis in (data["excitation"], data["refocusing"]):
+        assert len(axis["x_mm"]) == 401
+        assert len(axis["profile"]) == 401
+        assert axis["x_mm"][0] == pytest.approx(-10, abs=0.5)
+        assert axis["x_mm"][-1] == pytest.approx(10, abs=0.5)
+        assert axis["fwhm_mm"] == pytest.approx(5, rel=0.1)
+    assert data["half_width_mm"] == pytest.approx(10)
+    assert data["signal_fraction"] == round(
+        column.column_cross_section(default_seq).signal_fraction, 4
+    )
+    assert 0 < data["signal_fraction"] < 1
+    assert 0 < data["center_signal"] <= 1  # about 1.0 after rounding to 4 decimals
+
+
+def test_report_has_column_cross_section_card(default_seq, tmp_path):
+    out = tmp_path / "se.report.html"
+    report.write_report(default_seq, out, title="vb-spin-echo")
+    page = out.read_text()
+
+    assert 'id="column-cross-section"' in page
+    # The pulse profiles table has some of the same headers, so check inside this card only.
+    card = page[page.index('id="column-cross-section"') : page.index("<h2>Definitions</h2>")]
+    assert "<h2>Column cross-section</h2>" in card
+    for header in ("Axis", "Pulse", "Blocks", "W (mm)", "FWHM (mm)", "Edge 10–90% (mm)"):
+        assert f"<th>{header}</th>" in card
+    for header in ("Quantity", "Value"):
+        assert f"<th>{header}</th>" in card
+    assert "<td>Signal fraction inside W × W</td>" in card
+    assert "<td>Signal at the center</td>" in card
+    assert "<td>Simulated area (mm)</td>" in card
+    assert 'id="column-canvas"' in card
+    assert 'id="column-axes"' in card
+    assert 'id="column-tip"' in card
+
+    payload = re.search(
+        r'<script type="application/json" id="seq-data">(.*?)</script>', page, re.DOTALL
+    )
+    data = json.loads(payload.group(1))
+    assert data["column"]["reason"] is None
+
+    assert page.index('id="pulse-profiles"') < page.index('id="column-cross-section"')
+    assert page.index('id="column-cross-section"') < page.index("<h2>Definitions</h2>")
+
+
+def test_column_data_no_slice_thickness_definition(tmp_path):
+    system = spin_echo.prisma_system()
+    seq = pp.Sequence(system)
+    rf = pp.make_block_pulse(
+        flip_angle=math.pi / 2, duration=1e-3, delay=system.rf_dead_time, system=system
+    )
+    seq.add_block(rf)
+
+    data = report.column_data(seq)
+    assert data["reason"] == "no SliceThickness definition"
+    assert data["nominal_mm"] is None
+    for key in ("excitation", "refocusing", "half_width_mm", "signal_fraction", "center_signal"):
+        assert data[key] is None
+
+    out = tmp_path / "no_slice_thickness_column.report.html"
+    report.write_report(seq, out, title="no slice thickness column")
+    page = out.read_text()
+    assert '<p class="muted">No column cross-section: no SliceThickness definition.</p>' in page
+    assert 'id="column-canvas"' not in page
+
+
+def test_column_data_no_refocusing_reason(tmp_path):
+    system = spin_echo.prisma_system()
+    rf, gz, gzr = pp.make_sinc_pulse(
+        flip_angle=math.pi / 2,
+        duration=3e-3,
+        slice_thickness=4e-3,
+        system=system,
+        return_gz=True,
+        delay=system.rf_dead_time,
+        use="excitation",
+    )
+    seq = pp.Sequence(system)
+    seq.add_block(rf, gz)
+    seq.add_block(gzr)
+    seq.set_definition("SliceThickness", 4e-3)
+
+    data = report.column_data(seq)
+    assert data["reason"] == "no refocusing pulse with a profile on a different axis"
+
+    out = tmp_path / "no_refocusing_column.report.html"
+    report.write_report(seq, out, title="no refocusing column")
+    page = out.read_text()
+    assert (
+        '<p class="muted">No column cross-section: '
+        "no refocusing pulse with a profile on a different axis.</p>" in page
+    )

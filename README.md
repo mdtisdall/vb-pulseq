@@ -16,8 +16,8 @@ Pulseq sequences written with pypulseq.
 builds a sequence, runs the pypulseq
 timing check, and writes one self-contained HTML file: the timing-check
 result (with each error), a sequence diagram (RF magnitude and phase, ADC,
-Gx, Gy, Gz; hover for values), RF pulse profiles, the definitions, and a
-block table. The default output is `<sequence>.report.html`. The command
+Gx, Gy, Gz; hover for values), RF pulse profiles, the column cross-section, the
+definitions, and a block table. The default output is `<sequence>.report.html`. The command
 exits 1 when the timing check reports errors.
 
 The RF pulse profiles card has one table row for each unique RF pulse: flip
@@ -26,6 +26,12 @@ level and the residual phase after the rephaser. Each pulse with a
 slice-selective trapezoid also gets a chart of its Bloch-simulated profile
 across the slice: |Mxy|, Mz and phase for an excitation pulse, |β|² for a
 refocusing pulse. The nominal thickness is the `SliceThickness` definition.
+
+The column cross-section card is for a sequence whose excitation and
+refocusing pulses select different axes. It shows a map of the excitation
+|Mxy| profile multiplied by the refocusing |β|² profile, with the nominal
+W × W square. It gives the FWHM and edge width on each axis, the signal
+fraction inside W × W, and the signal at the center.
 
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.

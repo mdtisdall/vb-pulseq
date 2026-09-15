@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from vb_pulseq import spin_echo as se
-from vb_pulseq.profile_metrics import fwhm, phase_peak_to_peak
+from vb_pulseq.column import column_cross_section
+from vb_pulseq.profile_metrics import phase_peak_to_peak
 from vb_pulseq.rf_profiles import rephaser_area
 from vb_pulseq.rf_sim import cayley_klein, magnetization, precess
 
@@ -124,16 +125,11 @@ def test_pulses_select_orthogonal_axes_with_equal_thickness(seq, params):
 
 
 def test_column_cross_section_is_roughly_square(seq, params):
-    # Excitation |Mxy| along z and crushed refocusing |beta|^2 along y, both
-    # from a Bloch simulation of the pulses in the sequence.
-    x = np.linspace(-2, 2, 401) * params.slice_thickness
-    ex, ref = _rf_blocks(seq)[:2]
-    a, b = cayley_klein(ex.rf.signal, ex.rf.t[1] - ex.rf.t[0], ex.gz.amplitude, x)
-    width_z = fwhm(x, np.abs(2 * np.conj(a) * b))
-    _, b = cayley_klein(ref.rf.signal, ref.rf.t[1] - ref.rf.t[0], ref.gy.amplitude, x)
-    width_y = fwhm(x, np.abs(b) ** 2)
-    assert width_z == pytest.approx(params.slice_thickness, rel=0.1)
-    assert width_y == pytest.approx(params.slice_thickness, rel=0.1)
+    cross = column_cross_section(seq)
+    assert cross.excitation.axis == "z"
+    assert cross.refocusing.axis == "y"
+    assert cross.excitation.fwhm_m == pytest.approx(params.slice_thickness, rel=0.1)
+    assert cross.refocusing.fwhm_m == pytest.approx(params.slice_thickness, rel=0.1)
 
 
 def test_slice_rephaser_leaves_little_residual_phase(seq, params):
