@@ -74,6 +74,12 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 ## Setup
 
 - Record: scanner model and software version, Pulseq interpreter version, coil, `.seq` file git commit.
+- **To do: get the gradient coil hardware file (`.asc`) from the Prisma (XA60).** The offline PNS check (SAFE model, pypulseq `Sequence.calculate_pns`) needs it. Without it, the check can use only an example scanner.
+  - Location on an NX-platform host (XA60 is an NX release), from the [safe_pns_prediction README](https://github.com/filip-szczepankiewicz/safe_pns_prediction): `...\MIDEA\NX***\Config\MriProduct\Measurement\InitMeas\MP_GPA_*.asc`. The README does not give the drive prefix or the full `NX***` folder name: confirm both on the scanner. If the folder is not there, search the host for `MP_GPA_*.asc`.
+  - Older Windows software (VB to VE, n4 platform) keeps the file in `...\n4\pkg\MrServers\MrMeasSrv\Config\InitMeas\`. Do not use a file copied from a scanner with other software.
+  - The file name suffix identifies the gradient system. Run `imprint` on the console to find which `MP_GPA_*` file applies. pypulseq gives `MP_GPA_K2309_2250V_951A_AS82.asc` as an example name for a Prisma.
+  - If you cannot copy the file from the host, request the parameters on the MAGNETOM forum.
+  - The file is Siemens-confidential. Keep it outside this repository and do not commit it. Record its file name and the `imprint` output.
 - Phantoms:
   - a large uniform water phantom with a flat, sharp edge (for the edge scans in test 7);
   - a small vial (about 10 mm diameter) that you can place off-center (for tests 9 to 11);
@@ -203,6 +209,7 @@ In a fat/water phantom, edge scans for the fat signal should show the fat column
 
 1. Run all six versions. Record any PNS warning, gradient heating or duty-cycle message, and a qualitative note on acoustic noise.
 2. Every gradient is at most 20 mT/m with slew rate at most 50 T/m/s. The largest are the readout prephaser (20 mT/m for 1.6–1.8 ms), the slice rephaser (19.9 mT/m for 1.1–1.6 ms), the crushers (20 mT/m for 1.1 ms at 5 mm and 1.6 ms at 3 mm) and the 400 Hz/pixel readout (18.7 mT/m for 2.5 ms).
+3. If the scanner reports a PNS level, compare it with the offline SAFE prediction made with the `.asc` file from Setup. Offline, with the example hardware only (not a real scanner), every version peaks at about 44 %, on the y axis (the crushers).
 
 Pass when no version is refused, and any PNS warning, heating message or acoustic observation is recorded.
 
