@@ -1,26 +1,33 @@
-"""Spin echo that refocuses one column, with one ADC and no readout or phase encoding.
+"""Spin echo that refocuses one column and reads out a profile along it.
 
 Each repetition: 90° excitation selective along the slice axis (z), slice
-rephaser, crusher, 180° refocusing pulse selective along the phase-encode axis
-(y), matched crusher, then an ADC window centered on the spin echo. Only the
-column where the two selected slabs cross forms the echo. The column runs along
-the readout axis (x), which has no gradients.
+rephaser and readout prephaser, crusher, 180° refocusing pulse selective along
+the phase-encode axis (y), matched crusher, then a readout gradient (x) with
+the ADC centered on the spin echo. Only the column where the two selected slabs
+cross forms the echo. The column runs along the readout axis, so the readout
+encodes a 1-D profile along it: 128 mm FOV at 0.5 mm (256 pixels), sampled with
+2x oversampling (512 ADC samples) so that the edges of the Siemens receive
+bandpass filter fall outside the encoded FOV.
 
 Both pulses are Shinnar-Le Roux (SLR) designs from sigpy with the same
 duration, time-bandwidth product and thickness: a linear-phase excitation
 pulse for the 90° and a spin-echo refocusing pulse for the 180°. SLR keeps both
 actual profiles close to the nominal thickness, so the column cross-section is
 roughly square (simulated FWHM about 5.1 mm × 4.7 mm for the 5 mm version and
-3.1 mm × 2.8 mm for the 3 mm version). The command writes both versions.
+3.1 mm × 2.8 mm for the 3 mm version).
 
-The slice is positioned on the scanner UI. Gradients are in logical
-coordinates (x = readout, y = phase encode, z = slice) and the RF pulses have
-no frequency offset. The interpreter rotates the gradients of every block with
-the UI orientation and sets the frequency of each pulse from its own select
-gradient and the UI position, so the column follows the UI rotation and shift.
-The first block sets the NOPOS, NOROT and NOSCL flags to 0 to record that
-intent. docs/scanner-test-plan.md lists what still has to be checked on the
-scanner.
+`vb-spin-echo` writes one file for each column width (5 mm, 3 mm) and readout
+bandwidth (100, 260, 650 Hz/pixel), all at TE 20 ms. `vb-spin-echo-bandwidths`
+prints the readout bandwidths that fit, with the shortest TE for each.
+
+The column is positioned on the scanner UI. Gradients are in logical
+coordinates (x = readout, y = phase encode, z = slice) and the RF pulses and
+ADC have no frequency offset. The interpreter rotates the gradients of every
+block with the UI orientation and derives the RF and ADC frequencies from the
+gradients and the UI position, so the column and its readout follow the UI
+rotation and shift. The first block sets the NOPOS, NOROT and NOSCL flags to 0
+to record that intent. docs/scanner-test-plan.md lists what still has to be
+checked on the scanner.
 """
 
 import argparse
@@ -35,6 +42,8 @@ from pypulseq.sigpy_pulse_opts import SigpyPulseOpts
 # Label flags that, when 1, make the interpreter ignore the UI FOV position,
 # rotation or scaling.
 UI_POSITIONING_FLAGS = ("NOPOS", "NOROT", "NOSCL")
+
+FAT_SHIFT_PPM = 3.4
 
 
 def prisma_system() -> pp.Opts:
@@ -56,25 +65,42 @@ class SpinEchoParams:
     te: float = 20e-3  # s
     tr: float = 500e-3  # s
     slice_thickness: float = 5e-3  # m, both pulses: the column width along y and z
-    fov_readout: float = 256e-3  # m; only the FOV definition for the scanner UI uses it
     rf_duration: float = 6e-3  # s, both pulses
     time_bw_product: float = 6.0  # both pulses
     crusher_cycles: float = 4.0  # phase cycles across the column width, each crusher
-    num_samples: int = 256
-    adc_duration: float = 6.4e-3  # s
+    fov_readout: float = 128e-3  # m, encoded FOV along the column
+    readout_matrix: int = 256  # pixels: 0.5 mm at 128 mm
+    readout_oversampling: int = 2  # ADC samples for each pixel
+    bandwidth_per_pixel: float = 260.0  # Hz, 1 / ADC duration
     num_repetitions: int = 1
 
 
-# The column widths to compare on the scanner. `main` writes one
-# vb_spin_echo_<width>.seq file for each.
+# The versions to compare on the scanner. `main` writes one
+# vb_spin_echo_<name>.seq file for each.
+COLUMN_WIDTHS = {"5mm": 5e-3, "3mm": 3e-3}
+BANDWIDTHS = (100, 260, 650)  # Hz/pixel
 VARIANTS = {
-    "5mm": SpinEchoParams(slice_thickness=5e-3),
-    "3mm": SpinEchoParams(slice_thickness=3e-3),
+    f"{width}_bw{bandwidth}": SpinEchoParams(
+        slice_thickness=thickness, bandwidth_per_pixel=bandwidth
+    )
+    for width, thickness in COLUMN_WIDTHS.items()
+    for bandwidth in BANDWIDTHS
 }
+
+# Bandwidths that `vb-spin-echo-bandwidths` prints by default, Hz/pixel.
+TABLE_BANDWIDTHS = (50, 75, 100, 130, 160, 200, 260, 300, 400, 500, 600, 650, 680, 700)
+
+
+def variant_name(params: SpinEchoParams) -> str:
+    return f"{params.slice_thickness * 1e3:g}mm_bw{params.bandwidth_per_pixel:g}"
 
 
 def _round_to_raster(t: float, raster: float) -> float:
     return round(t / raster) * raster
+
+
+def _ceil_to_raster(t: float, raster: float) -> float:
+    return math.ceil(round(t / raster, 6)) * raster
 
 
 def _slr_pulse(
@@ -106,13 +132,8 @@ def _slr_pulse(
     )
 
 
-def build_sequence(
-    params: SpinEchoParams | None = None, system: pp.Opts | None = None
-) -> pp.Sequence:
-    params = params or SpinEchoParams()
-    system = system or prisma_system()
-    seq = pp.Sequence(system)
-
+def _column_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
+    """Excitation, slice rephaser, refocusing pulse and crusher. Designs the SLR pulses."""
     # Same duration, time-bandwidth product and thickness for both pulses, so
     # both select gradients have the same amplitude.
     rf_ex, gz_ex, gz_reph = _slr_pulse(math.pi / 2, "ex", "excitation", params, system)
@@ -125,48 +146,94 @@ def build_sequence(
         system=system,
         area=params.crusher_cycles / params.slice_thickness,
     )
+    return rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher
+
+
+def _readout_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
+    """Readout gradient, its centered ADC, and the prephaser that goes before the 180°.
+
+    Raises ValueError when the readout gradient is above the system limit.
+    """
+    num_samples = params.readout_matrix * params.readout_oversampling
+    dwell = _round_to_raster(1 / (params.bandwidth_per_pixel * num_samples), system.adc_raster_time)
+    adc_time = num_samples * dwell
+    # A flat top on a 2 * gradient raster puts the ADC center on the raster.
+    flat_time = _ceil_to_raster(adc_time, 2 * system.grad_raster_time)
+    # k-space covered while the ADC samples: readout_matrix / fov_readout.
+    amplitude = params.readout_matrix / params.fov_readout / adc_time
+    gx = pp.make_trapezoid(
+        channel="x", system=system, flat_time=flat_time, flat_area=amplitude * flat_time
+    )
+    adc = pp.make_adc(
+        num_samples=num_samples,
+        dwell=dwell,
+        delay=_round_to_raster(gx.rise_time + (flat_time - adc_time) / 2, 1e-6),
+        system=system,
+    )
+    # Same sign as the readout: the 180° inverts it.
+    gx_pre = pp.make_trapezoid(channel="x", system=system, area=gx.area / 2)
+    return gx, adc, gx_pre
+
+
+def _echo_halves(column: tuple, readout: tuple) -> tuple[float, float]:
+    """Shortest excitation-to-refocusing and refocusing-to-ADC-center times."""
+    rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher = column
+    _, adc, gx_pre = readout
+    ex_center = rf_ex.delay + pp.calc_rf_center(rf_ex)[0]
+    ref_center = rf_ref.delay + pp.calc_rf_center(rf_ref)[0]
+    first = (
+        (pp.calc_duration(rf_ex, gz_ex) - ex_center)
+        + pp.calc_duration(gz_reph, gx_pre)
+        + pp.calc_duration(crusher)
+        + ref_center
+    )
+    second = (
+        (pp.calc_duration(rf_ref, gy_ref) - ref_center)
+        + pp.calc_duration(crusher)
+        + adc.delay
+        + adc.num_samples * adc.dwell / 2
+    )
+    return first, second
+
+
+def _shortest_te(column: tuple, readout: tuple, system: pp.Opts) -> float:
+    return _ceil_to_raster(2 * max(_echo_halves(column, readout)), 2 * system.block_duration_raster)
+
+
+def build_sequence(
+    params: SpinEchoParams | None = None, system: pp.Opts | None = None
+) -> pp.Sequence:
+    params = params or SpinEchoParams()
+    system = system or prisma_system()
+    seq = pp.Sequence(system)
+
+    column = _column_events(params, system)
+    rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher = column
+    readout = _readout_events(params, system)
+    gx, adc, gx_pre = readout
 
     # Echo timing: excitation center -> refocusing center -> ADC center,
     # each interval TE/2.
-    ex_center = rf_ex.delay + pp.calc_rf_center(rf_ex)[0]
-    ref_center = rf_ref.delay + pp.calc_rf_center(rf_ref)[0]
-    raster = system.block_duration_raster
-
-    delay_before_ref = _round_to_raster(
-        params.te / 2
-        - (pp.calc_duration(rf_ex, gz_ex) - ex_center)
-        - pp.calc_duration(gz_reph)
-        - pp.calc_duration(crusher)
-        - ref_center,
-        raster,
-    )
-    adc_delay = _round_to_raster(
-        params.te / 2
-        - (pp.calc_duration(rf_ref, gy_ref) - ref_center)
-        - pp.calc_duration(crusher)
-        - params.adc_duration / 2,
-        raster,
-    )
-    if delay_before_ref < 0 or adc_delay < system.adc_dead_time:
+    shortest_te = _shortest_te(column, readout, system)
+    if params.te < shortest_te - 1e-9:
         raise ValueError(
-            f"TE {params.te * 1e3:g} ms is too short for these RF and crusher settings"
+            f"TE {params.te * 1e3:g} ms is too short for these RF, crusher and readout "
+            f"settings; the shortest is {shortest_te * 1e3:g} ms"
         )
-
-    adc = pp.make_adc(
-        num_samples=params.num_samples,
-        duration=params.adc_duration,
-        delay=adc_delay,
-        system=system,
-    )
+    first, second = _echo_halves(column, readout)
+    raster = system.block_duration_raster
+    delay_before_ref = _round_to_raster(params.te / 2 - first, raster)
+    delay_before_readout = _round_to_raster(params.te / 2 - second, raster)
 
     blocks = [
         (rf_ex, gz_ex),
-        (gz_reph,),
+        (gz_reph, gx_pre),
         (pp.make_delay(delay_before_ref),) if delay_before_ref > 0 else None,
         (crusher,),
         (rf_ref, gy_ref),
         (crusher,),
-        (adc,),
+        (pp.make_delay(delay_before_readout),) if delay_before_readout > 0 else None,
+        (gx, adc),
     ]
     blocks = [b for b in blocks if b is not None]
     repetition_duration = sum(pp.calc_duration(*b) for b in blocks)
@@ -186,14 +253,97 @@ def build_sequence(
             labels = ui_positioning if rep == 0 and i == 0 else []
             seq.add_block(*block, *labels)
 
-    seq.set_definition("Name", f"vb_spin_echo_{params.slice_thickness * 1e3:g}mm")
-    # Readout, phase encode, slice. The phase-encode FOV is the column width, so
-    # UI scaling (NOSCL = 0) of the y select gradient starts from 1.
+    seq.set_definition("Name", f"vb_spin_echo_{variant_name(params)}")
+    # Readout, phase encode, slice. Along x the FOV is the encoded FOV (the ADC
+    # samples twice that); along y and z it is the column width. UI scaling
+    # (NOSCL = 0) of each gradient starts from 1.
     seq.set_definition("FOV", [params.fov_readout, params.slice_thickness, params.slice_thickness])
     seq.set_definition("TE", params.te)
     seq.set_definition("TR", params.tr)
     seq.set_definition("SliceThickness", params.slice_thickness)
+    seq.set_definition("ReadoutOversamplingFactor", params.readout_oversampling)
+    seq.set_definition("BandwidthPerPixel", 1 / (adc.num_samples * adc.dwell))
     return seq
+
+
+def bandwidth_table(bandwidths=TABLE_BANDWIDTHS, system: pp.Opts | None = None) -> list[dict]:
+    """Readout timing and the shortest TE for each column width, one row for each bandwidth.
+
+    A row for a bandwidth whose readout gradient is above the system limit has
+    only "requested" and "error".
+    """
+    system = system or prisma_system()
+    columns = {
+        width: _column_events(SpinEchoParams(slice_thickness=thickness), system)
+        for width, thickness in COLUMN_WIDTHS.items()
+    }
+    fat_shift_hz = FAT_SHIFT_PPM * 1e-6 * system.gamma * system.B0
+    rows = []
+    for requested in bandwidths:
+        params = SpinEchoParams(bandwidth_per_pixel=requested)
+        try:
+            readout = _readout_events(params, system)
+        except ValueError as err:
+            rows.append({"requested": requested, "error": str(err)})
+            continue
+        gx, adc, _ = readout
+        bandwidth = 1 / (adc.num_samples * adc.dwell)
+        rows.append(
+            {
+                "requested": requested,
+                "bandwidth_per_pixel": bandwidth,  # Hz
+                "dwell": adc.dwell,  # s
+                "adc_time": adc.num_samples * adc.dwell,  # s
+                "readout_gradient": gx.amplitude,  # Hz/m
+                "shortest_te": {  # s
+                    width: _shortest_te(column, readout, system)
+                    for width, column in columns.items()
+                },
+                "fat_shift_pixels": fat_shift_hz / bandwidth,
+            }
+        )
+    return rows
+
+
+def bandwidths_main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Print the readout bandwidths that fit vb-spin-echo, with the shortest "
+        "TE for each column width."
+    )
+    parser.add_argument(
+        "bandwidths", nargs="*", type=float, default=list(TABLE_BANDWIDTHS), help="Hz/pixel"
+    )
+    args = parser.parse_args(argv)
+
+    params = SpinEchoParams()
+    system = prisma_system()
+    te = params.te
+    widths = list(COLUMN_WIDTHS)
+    print(
+        f"FOV {params.fov_readout * 1e3:g} mm, {params.readout_matrix} pixels, "
+        f"{params.readout_oversampling}x oversampling, TE {te * 1e3:g} ms"
+    )
+    header = (
+        f"{'BW/px Hz':>9} {'dwell us':>9} {'ADC BW kHz':>11} {'ADC ms':>7} {'Gx mT/m':>8} "
+        + " ".join(f"{'TEmin ' + w + ' ms':>14}" for w in widths)
+        + f" {'fits TE':>9} {'fat px':>7} {'rel SNR':>8}"
+    )
+    print(header)
+    for row in bandwidth_table(args.bandwidths, system):
+        if "error" in row:
+            print(f"{row['requested']:>9g}  readout gradient exceeds the system limit")
+            continue
+        fits = [w for w in widths if te >= row["shortest_te"][w] - 1e-9]
+        fits_text = "all" if len(fits) == len(widths) else (", ".join(fits) or "none")
+        print(
+            f"{row['bandwidth_per_pixel']:>9.0f} {row['dwell'] * 1e6:>9.2f} "
+            f"{1 / row['dwell'] / 1e3:>11.1f} {row['adc_time'] * 1e3:>7.2f} "
+            f"{row['readout_gradient'] / system.gamma * 1e3:>8.2f} "
+            + " ".join(f"{row['shortest_te'][w] * 1e3:>14.2f}" for w in widths)
+            + f" {fits_text:>9} {row['fat_shift_pixels']:>7.2f} "
+            f"{math.sqrt(100 / row['bandwidth_per_pixel']):>8.2f}"
+        )
+    print("rel SNR: relative to 100 Hz/pixel. fat px: fat-water shift along the readout.")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -202,18 +352,18 @@ def main(argv: list[str] | None = None) -> None:
         "output_dir",
         nargs="?",
         default=".",
-        help="directory for the vb_spin_echo_<width>.seq files",
+        help="directory for the vb_spin_echo_<name>.seq files",
     )
     args = parser.parse_args(argv)
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    for width, params in VARIANTS.items():
+    for name, params in VARIANTS.items():
         seq = build_sequence(params)
         ok, report = seq.check_timing()
         if not ok:
-            raise SystemExit(f"Timing check failed for {width}:\n" + "\n".join(report))
-        out = out_dir / f"vb_spin_echo_{width}.seq"
+            raise SystemExit(f"Timing check failed for {name}:\n" + "\n".join(report))
+        out = out_dir / f"vb_spin_echo_{name}.seq"
         seq.write(str(out))
         print(f"Wrote {out}")
 

@@ -23,8 +23,8 @@ GAMMA = 42.576e6  # Hz/T
 MAX_BLOCK_ROWS = 500
 
 SEQUENCES: dict[str, Callable[[], pp.Sequence]] = {
-    f"vb-spin-echo-{width}": partial(spin_echo.build_sequence, params)
-    for width, params in spin_echo.VARIANTS.items()
+    f"vb-spin-echo-{name.replace('_', '-')}": partial(spin_echo.build_sequence, params)
+    for name, params in spin_echo.VARIANTS.items()
 }
 
 
