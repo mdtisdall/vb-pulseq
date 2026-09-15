@@ -10,9 +10,13 @@ marked experimental in the Pulseq specification, so tests 9 to 12 cover
 behaviour that only the interpreter can confirm.
 
 `vb-spin-echo` writes six versions: column width 5 mm or 3 mm, each with
-readout bandwidth 100, 260 or 650 Hz/pixel. Unless a test says otherwise, run
+readout bandwidth 100, 260 or 400 Hz/pixel. Unless a test says otherwise, run
 it with the 260 Hz/pixel version of both widths. Test 16 compares the column
 widths and test 17 compares the bandwidths.
+
+All gradients are capped at 20 mT/m and 50 T/m/s, below the 32 mT/m and
+130 T/m/s hardware limits. The cap limits the readout bandwidth to about
+426 Hz/pixel, and the crushers use 3 cycles so that every version fits TE 20 ms.
 
 ## Sequences under test
 
@@ -24,10 +28,12 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 | Item | 5 mm | 3 mm |
 |---|---|---|
 | Nominal thickness, both pulses | 5 mm | 3 mm |
-| Select gradient, both pulses | 4.70 mT/m | 7.83 mT/m |
+| Select gradient, both pulses | 4.70 mT/m, ramp 0.10 ms | 7.83 mT/m, ramp 0.16 ms |
+| Slice rephaser | 19.9 mT/m, 1.12 ms | 19.9 mT/m, 1.61 ms |
 | Simulated column cross-section (FWHM), z × y | 5.1 × 4.7 mm | 3.1 × 2.8 mm |
 | Relative column area (signal in a uniform phantom) | 1 | about 0.36 |
-| Crushers (on y, 4 cycles across the width) | 31.9 mT/m, 0.34 ms flat | 32.0 mT/m, 0.73 ms flat |
+| Crushers (on y, 3 cycles across the width) | 19.8 mT/m, 1.11 ms | 19.9 mT/m, 1.58 ms |
+| Gradient area on y after the 180° (crusher and half the select lobe) | 6.0 cycles across the width | 6.1 cycles across the width |
 | Fat displacement along y and z | about 2.1 mm | about 1.3 mm |
 | FOV definition (readout × phase × slice) | 128 × 5 × 5 mm | 128 × 3 × 3 mm |
 
@@ -35,18 +41,18 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 
 `vb-spin-echo-bandwidths` prints these values, and more bandwidths.
 
-| Item | 100 Hz/pixel | 260 Hz/pixel | 650 Hz/pixel |
+| Item | 100 Hz/pixel | 260 Hz/pixel | 400 Hz/pixel |
 |---|---|---|---|
-| Actual bandwidth per pixel | 100.2 Hz | 260.4 Hz | 651.0 Hz |
-| ADC dwell | 19.5 µs | 7.5 µs | 3.0 µs |
-| ADC bandwidth (1 / dwell) | 51.3 kHz | 133.3 kHz | 333.3 kHz |
-| ADC duration (512 samples) | 9.98 ms | 3.84 ms | 1.54 ms |
-| Readout gradient | 4.71 mT/m, ramp 0.04 ms | 12.23 mT/m, ramp 0.10 ms | 30.58 mT/m, ramp 0.24 ms |
-| Readout prephaser (before the 180°) | 31.9 mT/m, 0.99 ms | 31.7 mT/m, 1.01 ms | 31.6 mT/m, 1.11 ms |
-| Shortest TE, 5 mm / 3 mm | 17.96 / 18.74 ms | 16.10 / 16.88 ms | 16.30 / 17.08 ms |
-| Fat shift along the readout | 4.2 pixels (2.1 mm) | 1.6 pixels (0.8 mm) | 0.64 pixels (0.32 mm) |
-| Relative SNR | 1 | 0.62 | 0.39 |
-| Echo shift for each 10 µs of readout gradient delay | 0.5 samples | 1.3 samples | 3.3 samples |
+| Actual bandwidth per pixel | 100.2 Hz | 260.4 Hz | 398.6 Hz |
+| ADC dwell | 19.5 µs | 7.5 µs | 4.9 µs |
+| ADC bandwidth (1 / dwell) | 51.3 kHz | 133.3 kHz | 204.1 kHz |
+| ADC duration (512 samples) | 9.98 ms | 3.84 ms | 2.51 ms |
+| Readout gradient | 4.71 mT/m, ramp 0.10 ms | 12.23 mT/m, ramp 0.25 ms | 18.72 mT/m, ramp 0.38 ms |
+| Readout prephaser (before the 180°) | 20.0 mT/m, 1.59 ms | 19.9 mT/m, 1.66 ms | 20.0 mT/m, 1.76 ms |
+| Shortest TE, 5 mm / 3 mm | 18.62 / 19.68 ms | 17.94 / 19.12 ms | 18.14 / 19.32 ms |
+| Fat shift along the readout | 4.2 pixels (2.1 mm) | 1.6 pixels (0.8 mm) | 1.05 pixels (0.52 mm) |
+| Relative SNR | 1 | 0.62 | 0.50 |
+| Echo shift for each 10 µs of readout gradient delay | 0.5 samples | 1.3 samples | 2.0 samples |
 
 ### The same in all versions
 
@@ -61,6 +67,7 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 | Readout | Along the column (x): 128 mm FOV, 0.5 mm, 256 pixels; 2× oversampling, 512 ADC samples over 256 mm; no phase encoding |
 | Echo position | Centered in the ADC, midway between samples 256 and 257 (1-based) |
 | TE / TR | 20 ms / 500 ms |
+| Gradient limits | 20 mT/m and 50 T/m/s for every gradient |
 | Labels | NOPOS = NOROT = NOSCL = 0 (UI position, rotation and scaling applied) |
 | Extra definitions | `BandwidthPerPixel`, `ReadoutOversamplingFactor` |
 
@@ -101,8 +108,8 @@ Pass when the scanner runs the protocols without clipping or refusing them, and 
 
 ### 3. ADC dwell and bandwidth acceptance
 
-1. Run the 650 Hz/pixel version (3.0 µs dwell, 333 kHz ADC bandwidth). Record any error or warning about the ADC dwell time or receiver bandwidth.
-2. If it is refused, find the shortest accepted dwell by running `vb-spin-echo-bandwidths` values between 260 and 650 Hz/pixel, and record the limit.
+1. Run the 400 Hz/pixel version (4.9 µs dwell, 204 kHz ADC bandwidth). Record any error or warning about the ADC dwell time or receiver bandwidth.
+2. If it is refused, find the shortest accepted dwell by running `vb-spin-echo-bandwidths` values between 260 and 400 Hz/pixel, and record the limit.
 3. Check the raw data header: the dwell time and number of samples should match the table above.
 
 Pass when all three bandwidths run with the expected dwell times, or the shortest accepted dwell is known.
@@ -111,14 +118,14 @@ Pass when all three bandwidths run with the expected dwell times, or the shortes
 
 1. In the uniform phantom, acquire at least 10 repetitions (averages or repeated measurements) with each bandwidth.
 2. Export the raw data. Echo magnitude should peak midway between samples 256 and 257 of 512.
-3. Record the echo position in samples. A shift that grows with bandwidth points to a readout gradient delay: each 10 µs of delay moves the echo about 0.5, 1.3 and 3.3 samples at 100, 260 and 650 Hz/pixel. Estimate the delay from the three shifts.
+3. Record the echo position in samples. A shift that grows with bandwidth points to a readout gradient delay: each 10 µs of delay moves the echo about 0.5, 1.3 and 2.0 samples at 100, 260 and 400 Hz/pixel. Estimate the delay from the three shifts.
 4. Check the echo phase and amplitude from one repetition to the next.
 
 Pass when the echo is within one sample of the center at 100 Hz/pixel, the shifts are consistent with one gradient delay, and amplitude and phase are stable.
 
 ### 5. Receive filter and oversampling
 
-1. Acquire noise-only data: the column in air, well away from the phantom, with the 650 Hz/pixel and 100 Hz/pixel versions.
+1. Acquire noise-only data: the column in air, well away from the phantom, with the 400 Hz/pixel and 100 Hz/pixel versions.
 2. Average the power spectrum of the 512-sample noise over the repetitions.
 3. The spectrum should be flat over the central half (the encoded 128 mm) and roll off only in the outer half (the oversampled region).
 4. With the phantom, check that the profile has no aliasing or intensity roll-off inside the central 128 mm.
@@ -130,7 +137,7 @@ Pass when the filter roll-off is outside the encoded FOV at both bandwidths.
 1. Place the column in air just outside the uniform phantom, so that both the z slab and the y slab still cut through the phantom.
 2. Compare the signal with the column inside the phantom.
 
-Pass when the signal outside is at noise level. Signal there means FID from the 180° or spins refocused outside the column. Test 16 compares how much gets through for the two widths.
+Pass when the signal outside is at noise level. Signal there means FID from the 180° or spins refocused outside the column. The crushers use 3 cycles (about 6 cycles across the column after the 180°, with half the select lobe), fewer than in earlier versions, so this test checks that it is still enough. Test 16 compares how much gets through for the two widths.
 
 ### 7. Column cross-section (edge scans)
 
@@ -188,16 +195,16 @@ Pass when the widths and the profile scale follow the UI values. If they do not,
 ### 13. Chemical shift (optional)
 
 - **Select axes.** With the 1 kHz RF bandwidth, fat (−3.4 ppm, about 420 Hz at 2.89 T) is selected about 0.42 column widths from water along both select axes: about 2.1 mm for the 5 mm version and 1.3 mm for the 3 mm version.
-- **Readout.** Fat is shifted along the profile by 4.2, 1.6 and 0.64 pixels (2.1, 0.8 and 0.32 mm) at 100, 260 and 650 Hz/pixel.
+- **Readout.** Fat is shifted along the profile by 4.2, 1.6 and 1.05 pixels (2.1, 0.8 and 0.52 mm) at 100, 260 and 400 Hz/pixel.
 
 In a fat/water phantom, edge scans for the fat signal should show the fat column displaced along y and z, and the fat profile shifted along the readout, by those amounts.
 
 ### 14. Gradient load, PNS and acoustics
 
 1. Run all six versions. Record any PNS warning, gradient heating or duty-cycle message, and a qualitative note on acoustic noise.
-2. The readout prephaser is at about 32 mT/m for 1.0–1.1 ms in all versions. The 650 Hz/pixel readout adds 30.6 mT/m for 1.5 ms, and the 3 mm crushers are at 32 mT/m for 0.73 ms.
+2. Every gradient is at most 20 mT/m with slew rate at most 50 T/m/s. The largest are the readout prephaser (20 mT/m for 1.6–1.8 ms), the slice rephaser (19.9 mT/m for 1.1–1.6 ms), the crushers (20 mT/m for 1.1 ms at 5 mm and 1.6 ms at 3 mm) and the 400 Hz/pixel readout (18.7 mT/m for 2.5 ms).
 
-Pass when no version is refused and any PNS warnings are recorded. If the prephaser causes PNS, it can be made longer and lower at no TE cost above about 130 Hz/pixel.
+Pass when no version is refused, and any PNS warning, heating message or acoustic observation is recorded.
 
 ### 15. Raw data
 
@@ -212,7 +219,7 @@ Run both widths at 260 Hz/pixel one after the other, with the same phantom, posi
 3. **Minimum UI phase FOV.** Record whether the UI accepts the phase FOV for each width (test 1), and the effect on the measured y width.
 4. **Suppression outside the column.** Compare the residual signal from test 6 as a fraction of the in-column signal. The 3 mm column has less signal, so the same leakage is a larger fraction of it.
 5. **Positioning accuracy.** Compare vial and edge positions from tests 9 to 11. An offset of about 1 mm is small for the 5 mm column and large for the 3 mm column.
-6. **Gradient load.** The 3 mm crushers stay at 32 mT/m for twice as long (0.73 ms against 0.34 ms). Compare the results of test 14.
+6. **Gradient load.** The 3 mm crushers and slice rephaser stay at 20 mT/m for longer (crushers 1.58 ms against 1.11 ms). Compare the results of test 14.
 7. **Chemical shift.** If test 13 is done, compare fat displacement along y and z as a fraction of the column width (about the same for both).
 
 Decide from these results which column width to use.
@@ -221,11 +228,11 @@ Decide from these results which column width to use.
 
 Run the three bandwidths of one width one after the other, with the same phantom, position, orientation, adjustments and number of repetitions. Compare:
 
-1. **SNR.** Expected relative SNR 1, 0.62 and 0.39 at 100, 260 and 650 Hz/pixel (SNR ∝ 1/√bandwidth). Record the measured SNR of each profile.
+1. **SNR.** Expected relative SNR 1, 0.62 and 0.50 at 100, 260 and 400 Hz/pixel (SNR ∝ 1/√bandwidth). Record the measured SNR of each profile.
 2. **Echo position.** Compare the echo shifts from test 4, and the gradient delay they imply.
-3. **Dwell acceptance.** Record the result of test 3 for 650 Hz/pixel.
+3. **Dwell acceptance.** Record the result of test 3 for 400 Hz/pixel.
 4. **Profile sharpness.** Compare the edge width along the profile from test 8. At 100 Hz/pixel the 10 ms ADC is short against the T2* of water, so little blurring is expected at any of the three.
-5. **Chemical shift.** If test 13 is done, compare the fat shift along the readout with 4.2, 1.6 and 0.64 pixels.
+5. **Chemical shift.** If test 13 is done, compare the fat shift along the readout with 4.2, 1.6 and 1.05 pixels.
 6. **Filter roll-off.** Compare the noise spectra from test 5.
 7. **Gradient load.** Compare the results of test 14.
 
@@ -241,7 +248,7 @@ for example `5mm_bw260`.
 | 1 | | | | | Minimum UI phase FOV: |
 | 2 | | | | | |
 | 3 | | | | | Shortest accepted dwell: |
-| 4 | | | | | Echo shift (samples) at 100 / 260 / 650 Hz/px: |
+| 4 | | | | | Echo shift (samples) at 100 / 260 / 400 Hz/px: |
 | 5 | | | | | |
 | 6 | | | | | |
 | 7 | | | | | FWHM y: , z: |
@@ -254,4 +261,4 @@ for example `5mm_bw260`.
 | 14 | | | | | |
 | 15 | | | | | |
 | 16 | 5mm_bw260, 3mm_bw260 | | | | Signal ratio 3 mm / 5 mm: |
-| 17 | | | | | SNR at 100 / 260 / 650 Hz/px: |
+| 17 | | | | | SNR at 100 / 260 / 400 Hz/px: |

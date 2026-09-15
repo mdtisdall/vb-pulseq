@@ -19,7 +19,7 @@ def test_spin_echo_lanes(lanes):
     assert data["duration_ms"] == pytest.approx(500)
     for axis in ("gx", "gy", "gz"):
         assert not by_id[axis]["empty"]
-        assert max(abs(v) for _, v in by_id[axis]["segments"][0]) <= 32  # mT/m
+        assert max(abs(v) for _, v in by_id[axis]["segments"][0]) <= 20.001  # mT/m
     (window,) = by_id["adc"]["windows"]
     adc_ms = 1e3 / spin_echo.SpinEchoParams().bandwidth_per_pixel
     assert window[1] - window[0] == pytest.approx(adc_ms, abs=0.01)
@@ -66,10 +66,10 @@ def test_report_lists_timing_errors(tmp_path):
 
 def test_main_exit_code(tmp_path, capsys):
     assert sorted(report.SEQUENCES) == [
-        f"vb-spin-echo-{w}-bw{bw}" for w in ("3mm", "5mm") for bw in (100, 260, 650)
+        f"vb-spin-echo-{w}-bw{bw}" for w in ("3mm", "5mm") for bw in (100, 260, 400)
     ]
     out = tmp_path / "se.report.html"
-    assert report.main(["vb-spin-echo-3mm-bw650", str(out)]) == 0
+    assert report.main(["vb-spin-echo-3mm-bw400", str(out)]) == 0
     assert out.exists()
     assert "timing check passed" in capsys.readouterr().out
 

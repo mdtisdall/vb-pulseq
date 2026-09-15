@@ -17,7 +17,7 @@ def seq(params):
 
 
 def test_variants_cover_column_widths_and_bandwidths():
-    expected = {f"{w}_bw{bw}" for w in ("5mm", "3mm") for bw in (100, 260, 650)}
+    expected = {f"{w}_bw{bw}" for w in ("5mm", "3mm") for bw in (100, 260, 400)}
     assert set(se.VARIANTS) == expected
     for name, p in se.VARIANTS.items():
         assert se.variant_name(p) == name
@@ -28,6 +28,27 @@ def test_variants_cover_column_widths_and_bandwidths():
 def test_timing_check_passes(seq):
     ok, report = seq.check_timing()
     assert ok, report
+
+
+def test_design_limits():
+    system = se.design_system()
+    assert system.max_grad / system.gamma == pytest.approx(20e-3)  # T/m
+    assert system.max_slew / system.gamma == pytest.approx(50)  # T/m/s
+
+
+def test_gradients_are_within_design_limits(seq):
+    system = se.design_system()
+    for block in _blocks(seq):
+        for axis in ("gx", "gy", "gz"):
+            g = getattr(block, axis)
+            if g is None:
+                continue
+            assert g.type == "trap"
+            amplitude = abs(g.amplitude)
+            assert amplitude <= system.max_grad * (1 + 1e-9)
+            if amplitude > 0:
+                assert amplitude / g.rise_time <= system.max_slew * (1 + 1e-6)
+                assert amplitude / g.fall_time <= system.max_slew * (1 + 1e-6)
 
 
 def test_tr(seq, params):
@@ -51,10 +72,13 @@ def test_readout_encodes_fov_at_resolution_with_oversampling(seq, params):
     k_adc = np.asarray(seq.calculate_kspace()[0])
     kx = k_adc[0].reshape(params.num_repetitions, _num_samples(params))
     dk = 1 / (params.readout_oversampling * params.fov_readout)  # 1/m, ADC FOV 256 mm
+    # The ADC delay is stored in whole µs, so the echo can be up to 0.5 µs from
+    # the ADC center when 512 dwells are not a whole number of µs.
+    max_offset = _readout_block(seq).gx.amplitude * 0.5e-6  # 1/m
     for line in kx:
         assert np.diff(line) == pytest.approx(dk)
         assert line[-1] - line[0] + dk == pytest.approx(params.readout_matrix / params.fov_readout)
-        assert line[0] + line[-1] == pytest.approx(0, abs=0.01 * dk)  # echo at the center
+        assert abs(line[0] + line[-1]) / 2 <= max_offset + 1e-6  # echo at the center
     assert np.abs(k_adc[1:]).max() < 1e-6  # no phase encoding; column refocused
 
 
@@ -131,13 +155,13 @@ def test_column_cross_section_is_roughly_square(seq, params):
     assert width_y == pytest.approx(params.slice_thickness, rel=0.1)
 
 
-def test_crushers_are_on_the_refocusing_axis(seq):
+def test_crushers_are_on_the_refocusing_axis(seq, params):
     blocks = _blocks(seq)
     pos = next(i for i, b in enumerate(blocks) if b.rf is not None and b.rf.use == "refocusing")
     before, after = blocks[pos - 1], blocks[pos + 1]
     for crusher in (before, after):
         assert crusher.gx is None and crusher.gz is None and crusher.gy is not None
-    assert before.gy.area == pytest.approx(after.gy.area)
+        assert crusher.gy.area == pytest.approx(3 / params.slice_thickness)  # 3 cycles
 
 
 def test_name_definition(seq, params):
@@ -179,8 +203,9 @@ def test_narrow_bandwidth_does_not_fit_te_20ms():
 
 
 def test_bandwidth_table_limits():
-    rows = {row["requested"]: row for row in se.bandwidth_table((50, 260, 700))}
-    assert "error" in rows[700]  # readout gradient above 32 mT/m
+    rows = {row["requested"]: row for row in se.bandwidth_table((50, 260, 400, 450))}
+    assert "error" in rows[450]  # readout gradient above 20 mT/m
+    assert all(te <= 20e-3 for te in rows[400]["shortest_te"].values())
     assert rows[50]["shortest_te"]["5mm"] > 20e-3
     assert rows[260]["shortest_te"]["3mm"] < 20e-3
     assert rows[260]["dwell"] == pytest.approx(7.5e-6)
@@ -196,7 +221,7 @@ def test_shortest_te_from_table_builds_and_one_step_shorter_does_not():
 
 
 def test_bandwidths_main_prints_table(capsys):
-    se.bandwidths_main(["100", "700"])
+    se.bandwidths_main(["100", "450"])
     out = capsys.readouterr().out
     assert "exceeds the system limit" in out
     assert "     100 " in out
