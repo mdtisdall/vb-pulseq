@@ -179,7 +179,10 @@ def _pulse_profile(seq: pp.Sequence, blocks: tuple[int, ...], nominal: float | N
         if use == "excitation":
             area = rephaser_area(seq, blocks[0], axis)
             rephased = precess(mxy, area, x)
-            profiles["phase"] = np.angle(rephased)
+            # Relative to the slice center, so a rephaser that works leaves it flat at 0.
+            center = np.angle(rephased[np.argmin(np.abs(x))])
+            profiles["phase"] = np.angle(rephased * np.exp(-1j * center))
+            metrics["center_phase_rad"] = float(center)
             if nominal is not None:
                 metrics["residual_phase_rad"] = float(pm.phase_peak_to_peak(x, rephased, nominal))
 

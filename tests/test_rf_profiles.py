@@ -66,6 +66,12 @@ def test_rephaser_area_is_half_the_flat_top_area(seq, pulses):
 def test_residual_phase_after_rephaser(seq, pulses):
     ex = pulses[0]
     assert ex.metrics["residual_phase_rad"] < 0.2  # 0.140 rad with cancel_alpha_phs
+    # A real 90° pulse tips M0 to -y; the plotted phase is relative to that.
+    assert ex.metrics["center_phase_rad"] == pytest.approx(-np.pi / 2, abs=1e-3)
+    center = np.argmin(np.abs(ex.x_m))
+    assert ex.profiles["phase"][center] == pytest.approx(0, abs=1e-12)
+    passband = np.abs(ex.x_m) <= 0.4 * ex.nominal_m
+    assert np.all(np.abs(ex.profiles["phase"][passband]) < 0.2)
     rf = seq.get_block(ex.blocks[0]).rf
     gz = seq.get_block(ex.blocks[0]).gz
     a, b = cayley_klein(rf.signal, rf.t[1] - rf.t[0], gz.amplitude, ex.x_m)
