@@ -6,10 +6,11 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pypulseq>=1.5.0.post1",
+    "sigpy>=0.1.27",
 ]
 
 [project.scripts]
-se-slice-fid = "vb_pulseq.spin_echo:main"
+vb-spin-echo = "vb_pulseq.spin_echo:main"
 seq-report = "vb_pulseq.report:main"
 
 [build-system]

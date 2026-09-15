@@ -10,6 +10,7 @@ import html
 import json
 import math
 from collections.abc import Callable
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
@@ -22,7 +23,8 @@ GAMMA = 42.576e6  # Hz/T
 MAX_BLOCK_ROWS = 500
 
 SEQUENCES: dict[str, Callable[[], pp.Sequence]] = {
-    "se-slice-fid": spin_echo.build_sequence,
+    f"vb-spin-echo-{width}": partial(spin_echo.build_sequence, params)
+    for width, params in spin_echo.VARIANTS.items()
 }
 
 

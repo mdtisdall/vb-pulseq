@@ -17,9 +17,10 @@ def lanes():
 def test_spin_echo_lanes(lanes):
     data, by_id = lanes
     assert data["duration_ms"] == pytest.approx(500)
-    assert by_id["gx"]["empty"] and by_id["gy"]["empty"]
-    assert not by_id["gz"]["empty"]
-    assert max(abs(v) for _, v in by_id["gz"]["segments"][0]) <= 32  # mT/m
+    assert by_id["gx"]["empty"]
+    for axis in ("gy", "gz"):
+        assert not by_id[axis]["empty"]
+        assert max(abs(v) for _, v in by_id[axis]["segments"][0]) <= 32  # mT/m
     (window,) = by_id["adc"]["windows"]
     assert window[1] - window[0] == pytest.approx(6.4, abs=1e-3)
     assert len(by_id["rf_phase"]["segments"]) == 2  # excitation and refocusing
@@ -30,13 +31,14 @@ def test_block_table(lanes):
     data, _ = lanes
     events = [b["events"] for b in data["blocks"]]
     assert events[0].startswith("RF") and "Gz trap" in events[0]
+    assert any(e.startswith("RF (refocusing)") and "Gy trap" in e for e in events)
     assert any(e.startswith("ADC 256") for e in events)
     assert events[-1] == "delay"
 
 
 def test_report_for_valid_sequence(tmp_path):
     out = tmp_path / "se.report.html"
-    errors = report.write_report(spin_echo.build_sequence(), out, title="se-slice-fid")
+    errors = report.write_report(spin_echo.build_sequence(), out, title="vb-spin-echo")
     page = out.read_text()
     assert errors == []
     assert "Timing check passed" in page
@@ -63,8 +65,9 @@ def test_report_lists_timing_errors(tmp_path):
 
 
 def test_main_exit_code(tmp_path, capsys):
+    assert sorted(report.SEQUENCES) == ["vb-spin-echo-3mm", "vb-spin-echo-5mm"]
     out = tmp_path / "se.report.html"
-    assert report.main(["se-slice-fid", str(out)]) == 0
+    assert report.main(["vb-spin-echo-3mm", str(out)]) == 0
     assert out.exists()
     assert "timing check passed" in capsys.readouterr().out
 
