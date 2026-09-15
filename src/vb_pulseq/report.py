@@ -297,6 +297,7 @@ _PULSE_TABLE_HEADERS = [
     "Passband ripple",
     "Stopband level",
     "Residual phase (rad)",
+    "Center phase (rad)",
     "Notes",
 ]
 
@@ -358,7 +359,12 @@ def pulse_profile_data(seq: pp.Sequence) -> list[dict]:
                 "fwhm_mm": round(p.metrics["fwhm_m"] * 1e3, 4),
                 "edge_width_mm": round(p.metrics["edge_width_m"] * 1e3, 4),
             }
-            for key in ("passband_ripple", "stopband_level", "residual_phase_rad"):
+            for key in (
+                "passband_ripple",
+                "stopband_level",
+                "residual_phase_rad",
+                "center_phase_rad",
+            ):
                 if key in p.metrics:
                     metrics[key] = round(p.metrics[key], 4)
         out.append(
@@ -405,6 +411,7 @@ def _pulse_table_rows(pulses: list[dict]) -> list[list]:
                 _fmt(m["passband_ripple"]) if "passband_ripple" in m else "—",
                 _fmt(m["stopband_level"]) if "stopband_level" in m else "—",
                 f"{m['residual_phase_rad']:.3f}" if "residual_phase_rad" in m else "—",
+                _fmt(m["center_phase_rad"]) if "center_phase_rad" in m else "—",
                 notes,
             ]
         )
@@ -1033,7 +1040,9 @@ pulse with its select gradient, at 401 positions over ±2 W, where W is the Slic
 definition. They are relative to the slice center; RF frequency and phase offsets are not
 simulated. |Mxy| and Mz are for M0 = 1; |β|² is the refocusing profile of a crushed spin
 echo. The phase is Mxy after the gradient area from the RF end to the end of the next
-block. It is drawn where |Mxy| is at least 10% of its maximum. The shaded band in each
+block, relative to its phase at the slice center (given as the center phase), so a
+rephaser that works leaves it flat at 0. It is drawn where |Mxy| is at least 10% of its
+maximum. The shaded band in each
 chart is the nominal thickness W, centered on 0.</p>
 __PULSE_CHARTS__
 </section>

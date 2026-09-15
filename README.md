@@ -33,10 +33,11 @@ of the scanner you use.
 
 The RF pulse profiles card has one table row for each unique RF pulse: flip
 angle, peak B1, RF energy, FWHM, 10–90% edge width, passband ripple, stopband
-level and the residual phase after the rephaser. Each pulse with a
+level, and for an excitation pulse the residual phase after the rephaser (its
+peak-to-peak spread) and the phase at the slice center. Each pulse with a
 slice-selective trapezoid also gets a chart of its Bloch-simulated profile
 across the slice: |Mxy|, Mz and phase for an excitation pulse, |β|² for a
-refocusing pulse. The nominal thickness is the `SliceThickness` definition.
+refocusing pulse. The plotted phase is relative to the slice center. The nominal thickness is the `SliceThickness` definition.
 
 The column cross-section card is for a sequence whose excitation and
 refocusing pulses select different axes. It shows a map of the excitation
