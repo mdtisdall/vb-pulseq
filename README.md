@@ -16,9 +16,18 @@ Pulseq sequences written with pypulseq.
 builds a sequence, runs the pypulseq
 timing check, and writes one self-contained HTML file: the timing-check
 result (with each error), a sequence diagram (RF magnitude and phase, ADC,
-Gx, Gy, Gz; hover for values), RF pulse profiles, the column cross-section, the
-definitions, and a block table. The default output is `<sequence>.report.html`. The command
-exits 1 when the timing check reports errors.
+Gx, Gy, Gz; hover for values), the gradient spectrum, RF pulse profiles, the column
+cross-section, the definitions, and a block table. The default output is
+`<sequence>.report.html`. The command exits 1 when the timing check reports errors.
+
+The gradient spectrum card plots the spectrum of Gx, Gy, Gz and their
+root-sum-of-squares up to 2 kHz (the pypulseq `calculate_gradient_spectrum`
+method: 50 ms Hann windows, 50% overlap, maximum over windows). The acoustic
+resonance bands of the MAGNETOM Prisma gradient coil, 590 ± 50 Hz and
+1140 ± 110 Hz, are shaded red. A table gives the largest RSS value in each
+band and its size relative to the spectrum peak. These band values are
+published, not read from a scanner. Check them against the gradient `.asc` file
+of the scanner you use.
 
 The RF pulse profiles card has one table row for each unique RF pulse: flip
 angle, peak B1, RF energy, FWHM, 10–90% edge width, passband ripple, stopband
