@@ -65,7 +65,7 @@ def test_rephaser_area_is_half_the_flat_top_area(seq, pulses):
 
 def test_residual_phase_after_rephaser(seq, pulses):
     ex = pulses[0]
-    assert ex.metrics["residual_phase_rad"] < 1
+    assert ex.metrics["residual_phase_rad"] < 0.2  # 0.140 rad with cancel_alpha_phs
     rf = seq.get_block(ex.blocks[0]).rf
     gz = seq.get_block(ex.blocks[0]).gz
     a, b = cayley_klein(rf.signal, rf.t[1] - rf.t[0], gz.amplitude, ex.x_m)
