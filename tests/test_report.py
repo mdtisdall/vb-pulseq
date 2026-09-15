@@ -332,3 +332,48 @@ def test_column_data_no_refocusing_reason(tmp_path):
         '<p class="muted">No column cross-section: '
         "no refocusing pulse with a profile on a different axis.</p>" in page
     )
+
+
+def test_spectrum_data_for_spin_echo(default_seq):
+    data = report.spectrum_data(default_seq)
+    assert data["reason"] is None
+    assert data["resonances"] == [
+        {"frequency_hz": 590.0, "bandwidth_hz": 100.0},
+        {"frequency_hz": 1140.0, "bandwidth_hz": 220.0},
+    ]
+    assert [lane["id"] for lane in data["lanes"]] == ["gx", "gy", "gz", "rss"]
+    for lane in data["lanes"]:
+        assert lane["unit"] == "mT/m/√Hz"
+        assert lane["domain"] == data["lanes"][-1]["domain"]  # one shared value range
+        (points,) = lane["segments"]
+        assert points[0][0] == 0
+        assert points[-1][0] == pytest.approx(data["max_frequency_hz"])
+    assert [(b["low_hz"], b["high_hz"]) for b in data["bands"]] == [(540, 640), (1030, 1250)]
+
+
+def test_report_has_gradient_spectrum_card(default_seq, tmp_path):
+    out = tmp_path / "se.report.html"
+    report.write_report(default_seq, out, title="vb-spin-echo")
+    page = out.read_text()
+
+    card = page[page.index('id="gradient-spectrum"') : page.index('id="pulse-profiles"')]
+    assert "<h2>Gradient spectrum</h2>" in card
+    assert "<td>540–640</td>" in card
+    assert "<td>1030–1250</td>" in card
+    assert 'id="spectrum-diagram"' in card
+    assert page.index("Sequence diagram") < page.index('id="gradient-spectrum"')
+
+
+def test_report_without_gradients_has_no_spectrum_chart(tmp_path):
+    system = spin_echo.prisma_system()
+    seq = pp.Sequence(system)
+    rf = pp.make_block_pulse(
+        flip_angle=math.pi / 2, duration=1e-3, delay=system.rf_dead_time, system=system
+    )
+    seq.add_block(rf)
+
+    out = tmp_path / "no_gradients.report.html"
+    report.write_report(seq, out, title="no gradients")
+    page = out.read_text()
+    assert '<p class="muted">No gradient spectrum: no gradients.</p>' in page
+    assert 'id="spectrum-diagram"' not in page

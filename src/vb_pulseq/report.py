@@ -1,4 +1,5 @@
-"""HTML review report for a Pulseq sequence: diagram, timing check and RF pulse profiles.
+"""HTML review report for a Pulseq sequence: diagram, timing check, gradient spectrum
+and RF pulse profiles.
 
 `seq-report NAME [OUTPUT]` builds a sequence from this package, runs the
 pypulseq timing check, and writes one self-contained HTML file. The diagram
@@ -17,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pypulseq as pp
 
-from vb_pulseq import rf_profiles, spin_echo
+from vb_pulseq import grad_spectrum, rf_profiles, spin_echo
 from vb_pulseq.column import ColumnAxis, column_cross_section
 
 GAMMA = 42.576e6  # Hz/T
@@ -526,10 +527,120 @@ def _column_html(column: dict) -> str:
     return table + summary + chart + note
 
 
+_SPECTRUM_UNIT = "mT/m/√Hz"
+
+
+def _sig(v: float) -> float:
+    return float(f"{v:.4g}")
+
+
+def spectrum_data(seq: pp.Sequence) -> dict:
+    """Gradient spectrum (`grad_spectrum.gradient_spectrum`) as JSON-ready data, in Hz and
+    mT/m/√Hz. All lanes share the RSS lane's value range."""
+    s = grad_spectrum.gradient_spectrum(seq)
+    out = {
+        "reason": s.reason,
+        "max_frequency_hz": grad_spectrum.MAX_FREQUENCY_HZ,
+        "resonances": [
+            {"frequency_hz": r.frequency_hz, "bandwidth_hz": r.bandwidth_hz} for r in s.resonances
+        ],
+        "lanes": [],
+        "bands": [],
+    }
+    if s.reason is not None:
+        return out
+
+    peak = float(s.rss.max())
+    if peak > 0:
+        domain, ticks, labels = [0.0, 1.1 * peak], [0.0, peak], ["0", _fmt(peak)]
+    else:
+        domain, ticks, labels = [0.0, 1.0], [0.0], ["0"]
+    series = [(f"g{a}", f"G{a}", _AXIS_COLOR[a], s.axes[a]) for a in "xyz"]
+    series.append(("rss", "RSS", "ink-2", s.rss))
+    out["lanes"] = [
+        {
+            "id": lane_id,
+            "title": title,
+            "unit": _SPECTRUM_UNIT,
+            "color": color,
+            "kind": "line",
+            "segments": [
+                [[round(float(f), 3), _sig(float(v))] for f, v in zip(s.frequency_hz, values)]
+            ],
+            "domain": domain,
+            "ticks": ticks,
+            "tick_labels": labels,
+            "empty": False,
+            "fill": None,
+        }
+        for lane_id, title, color, values in series
+    ]
+    out["bands"] = [
+        {
+            "low_hz": b.resonance.low_hz,
+            "high_hz": b.resonance.high_hz,
+            "peak": _sig(b.peak),
+            "peak_frequency_hz": round(b.frequency_hz, 3),
+            "relative": round(b.relative, 4),
+        }
+        for b in s.band_peaks
+    ]
+    return out
+
+
+def _spectrum_html(spectrum: dict) -> str:
+    """The body of the "Gradient spectrum" card: the band table, the chart and its
+    explanation, or a note that there is no spectrum."""
+    if spectrum["reason"] is not None:
+        return f'<p class="muted">No gradient spectrum: {html.escape(spectrum["reason"])}.</p>'
+
+    table = _table(
+        [
+            "Prisma forbidden band (Hz)",
+            f"Largest RSS in band ({_SPECTRUM_UNIT})",
+            "At (Hz)",
+            "Relative to spectrum peak",
+        ],
+        [
+            [
+                f"{b['low_hz']:g}–{b['high_hz']:g}",
+                _fmt(b["peak"]),
+                f"{b['peak_frequency_hz']:.0f}",
+                f"{b['relative']:.3f}",
+            ]
+            for b in spectrum["bands"]
+        ],
+    )
+    bands = ", ".join(f"{b['low_hz']:g}–{b['high_hz']:g} Hz" for b in spectrum["bands"])
+    chart = (
+        '<div class="chart" id="spectrum-chart">'
+        '<svg id="spectrum-diagram" tabindex="0" role="img" aria-label="'
+        + html.escape(
+            f"Gradient spectrum: Gx, Gy, Gz and RSS against frequency, 0 to "
+            f"{spectrum['max_frequency_hz']:g} Hz, with the Prisma forbidden bands {bands} shaded"
+        )
+        + '"></svg><div class="tip" id="spectrum-tip" hidden></div></div>'
+    )
+    window_ms = grad_spectrum.WINDOW_S * 1e3
+    note = (
+        '<p class="muted">The spectra use the method of pypulseq '
+        f"<code>calculate_gradient_spectrum</code> over the whole sequence: {window_ms:g} ms "
+        "Hann windows with 50% overlap, the magnitude spectrum (amplitude spectral density) of "
+        "each window, and the maximum over windows. The gradients are padded with half a window "
+        "of zeros at each end. RSS is the root-sum-of-squares of the three axes in each window. "
+        "A band's largest value can be at its edge, from the tail of lower-frequency content. The red "
+        "bands are the acoustic resonances of the MAGNETOM Prisma gradient coil (AS82): "
+        "590 ± 50 Hz and 1140 ± 110 Hz. These are published values, not read from a scanner; "
+        "check them against the gradient .asc file of the scanner you use.</p>"
+    )
+    return table + chart + note
+
+
 def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
     """The report HTML, and the timing errors it lists."""
     errors = timing_errors(seq)
     data = sequence_data(seq)
+    data["spectrum"] = spectrum_data(seq)
     data["pulses"] = pulse_profile_data(seq)
     data["column"] = column_data(seq)
     blocks = data["blocks"]
@@ -568,6 +679,7 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
         .replace("__TIMING__", _timing_html(errors))
         .replace("__FIRST_ADC_MS__", f"{data['first_adc_window_ms']:.3g}")
         .replace("__FULL_MS__", f"{data['duration_ms']:g}")
+        .replace("__SPECTRUM__", _spectrum_html(data["spectrum"]))
         .replace("__DEFINITIONS__", definitions)
         .replace("__PULSE_TABLE__", pulse_table)
         .replace("__PULSE_CHARTS__", pulse_charts)
@@ -709,6 +821,11 @@ __TIMING__
 RF phase is drawn where |B1| is above 1% of that pulse's peak.</p>
 </section>
 
+<section class="card" id="gradient-spectrum">
+<h2>Gradient spectrum</h2>
+__SPECTRUM__
+</section>
+
 <section class="card" id="pulse-profiles">
 <h2>RF pulse profiles</h2>
 __PULSE_TABLE__
@@ -800,8 +917,10 @@ _SCRIPT = """
   // One lane chart: the grid, the x axis, the lanes, the crosshair and tooltip, and
   // arrow-key/Escape navigation. `svg`, `chart` and `tip` are existing DOM elements;
   // `svg` needs a unique id (used to make its clip path id unique on a page with
-  // several charts). Returns {setView} to change the x-axis window later.
-  function laneChart({svg, chart, tip, lanes, xDomain, xLabel, cursorText, band}) {
+  // several charts). `bands` is a list of [lo, hi] x ranges, shaded with `bandStyle`.
+  // Returns {setView} to change the x-axis window later.
+  function laneChart({svg, chart, tip, lanes, xDomain, xLabel, cursorText, bands = [],
+                      bandStyle = "fill:var(--ink);fill-opacity:0.05"}) {
     const H = TOP + lanes.length * (LANE_H + LANE_GAP) - LANE_GAP + AXIS_H;
     const PLOT_BOTTOM = H - AXIS_H;
     const clipId = `${svg.id}-clip`;
@@ -824,11 +943,11 @@ _SCRIPT = """
       }
       text({x: LEFT + PLOT_W / 2, y: H - 4, class: "lbl", "text-anchor": "middle"}, xLabel, svg);
 
-      if (band) {
-        const bg = el("g", {"clip-path": `url(#${clipId})`}, svg);
-        const x0 = x(band[0]), x1 = x(band[1]);
+      const bg = el("g", {"clip-path": `url(#${clipId})`}, svg);
+      for (const [lo, hi] of bands) {
+        const x0 = x(lo), x1 = x(hi);
         el("rect", {x: Math.min(x0, x1), y: TOP, width: Math.abs(x1 - x0),
-          height: PLOT_BOTTOM - TOP, style: "fill:var(--ink);fill-opacity:0.05"}, bg);
+          height: PLOT_BOTTOM - TOP, style: bandStyle}, bg);
       }
 
       lanes.forEach((lane, i) => {
@@ -971,9 +1090,28 @@ _SCRIPT = """
       xDomain: [xs[0][0], xs[xs.length - 1][0]],
       xLabel: `Position along G${pulse.axis} (mm)`,
       cursorText: v => `x = ${v.toFixed(3)} mm`,
-      band: pulse.nominal_mm === null ? null : [-pulse.nominal_mm / 2, pulse.nominal_mm / 2],
+      bands: pulse.nominal_mm === null ? [] : [[-pulse.nominal_mm / 2, pulse.nominal_mm / 2]],
     });
   });
+
+  if (DATA.spectrum.reason === null) {
+    const bands = DATA.spectrum.resonances.map(
+      r => [r.frequency_hz - r.bandwidth_hz / 2, r.frequency_hz + r.bandwidth_hz / 2]);
+    laneChart({
+      svg: document.getElementById("spectrum-diagram"),
+      chart: document.getElementById("spectrum-chart"),
+      tip: document.getElementById("spectrum-tip"),
+      lanes: DATA.spectrum.lanes,
+      xDomain: [0, DATA.spectrum.max_frequency_hz],
+      xLabel: "Frequency (Hz)",
+      cursorText: f => {
+        const band = bands.find(([lo, hi]) => f >= lo && f <= hi);
+        return `f = ${f.toFixed(0)} Hz` + (band ? ` \\u00b7 forbidden ${band[0]}\\u2013${band[1]} Hz` : "");
+      },
+      bands,
+      bandStyle: "fill:var(--critical);fill-opacity:0.14",
+    });
+  }
 
   // The column cross-section map: a canvas raster (the product of the two profiles) with
   // an SVG overlay for axes, the nominal-square outline, the legend and the hover layer.
