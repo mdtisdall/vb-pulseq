@@ -11,10 +11,12 @@ bandpass filter fall outside the encoded FOV.
 
 Both pulses are Shinnar-Le Roux (SLR) designs from sigpy with the same
 duration, time-bandwidth product and thickness: a linear-phase excitation
-pulse for the 90° and a spin-echo refocusing pulse for the 180°. SLR keeps both
-actual profiles close to the nominal thickness, so the column cross-section is
-roughly square (simulated FWHM about 5.1 mm × 4.7 mm for the 5 mm version and
-3.1 mm × 2.8 mm for the 3 mm version).
+pulse for the 90° and a spin-echo refocusing pulse for the 180°. The excitation
+cancels the phase of sigpy's minimum-phase alpha, so the slice rephaser leaves
+only about 0.14 rad of phase across the slice. SLR keeps both actual profiles
+close to the nominal thickness, so the column cross-section is roughly square
+(simulated FWHM about 5.1 mm × 4.7 mm for the 5 mm version and 3.1 mm × 2.8 mm
+for the 3 mm version).
 
 Gradients are capped at 20 mT/m and 50 T/m/s (`design_system`), below the
 hardware limits. This caps the readout bandwidth at about 426 Hz/pixel, and the
@@ -130,6 +132,10 @@ def _slr_pulse(
     ptype "ex" designs the |Mxy| profile of a linear-phase excitation; "se"
     designs the |beta|^2 profile that a crushed spin-echo refocusing pulse
     needs.
+
+    For "ex", cancel_alpha_phs removes the phase of sigpy's minimum-phase
+    alpha from Mxy = 2 conj(alpha) beta. Without it, the rephaser (half the
+    flat-top area) leaves about 0.7 rad of phase across the slice.
     """
     return sigpy_n_seq(
         flip_angle=flip_angle,
@@ -139,7 +145,9 @@ def _slr_pulse(
         delay=system.rf_dead_time,
         slice_thickness=params.slice_thickness,
         time_bw_product=params.time_bw_product,
-        pulse_cfg=SigpyPulseOpts(pulse_type="slr", ptype=ptype, ftype="ls"),
+        pulse_cfg=SigpyPulseOpts(
+            pulse_type="slr", ptype=ptype, ftype="ls", cancel_alpha_phs=ptype == "ex"
+        ),
         return_gz=True,
         use=use,
         plot=False,
