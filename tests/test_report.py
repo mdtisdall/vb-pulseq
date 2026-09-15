@@ -132,7 +132,7 @@ def test_pulse_profile_data_for_spin_echo(pulse_data):
         assert len(lane["segments"][0]) == 401
 
     assert "residual_phase_rad" in ex["metrics"]
-    assert ex["metrics"]["residual_phase_rad"] < 1
+    assert ex["metrics"]["residual_phase_rad"] < 0.2  # 0.140 rad with cancel_alpha_phs
 
 
 def test_report_has_pulse_profiles_card(tmp_path):
