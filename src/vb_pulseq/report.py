@@ -1,5 +1,5 @@
-"""HTML review report for a Pulseq sequence: diagram, timing check, gradient spectrum
-and RF pulse profiles.
+"""HTML review report for a Pulseq sequence: diagram, timing check, gradient spectrum,
+PNS prediction and RF pulse profiles.
 
 `seq-report NAME [OUTPUT]` builds a sequence from this package, runs the
 pypulseq timing check, and writes one self-contained HTML file. The diagram
@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pypulseq as pp
 
-from vb_pulseq import grad_spectrum, rf_profiles, spin_echo
+from vb_pulseq import grad_spectrum, pns, rf_profiles, spin_echo
 from vb_pulseq.column import ColumnAxis, column_cross_section
 from vb_pulseq.rf_exposure import rf_exposure
 
@@ -692,11 +692,129 @@ def _rf_exposure_html(exposure: dict) -> str:
     return table + note
 
 
-def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
+_PNS_MAX_POINTS = 4000  # the most points drawn in each PNS lane
+
+
+def _max_envelope(
+    t: np.ndarray, values: np.ndarray, max_points: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """At most `max_points` points: the maximum of `values` in each run of equal length,
+    at the time of the run's first sample."""
+    step = math.ceil(values.size / max_points)
+    if step <= 1:
+        return t, values
+    starts = np.arange(0, values.size, step)
+    return t[starts], np.maximum.reduceat(values, starts)
+
+
+def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
+    """PNS prediction (`pns.pns_prediction`) as JSON-ready data, in ms and percent of the
+    stimulation limit."""
+    p = pns.pns_prediction(seq, gradient_asc)
+    out = {
+        "reason": p.reason,
+        "hardware": p.hardware,
+        "asc_file": p.asc_file,
+        "example": p.asc_file is None,
+        "peak_percent": round(100 * p.peak, 2),
+        "peak_time_ms": round(p.peak_time_s * 1e3, 4) if p.peak_time_s is not None else None,
+        "axis_peaks_percent": {axis: round(100 * v, 2) for axis, v in p.axis_peaks.items()},
+        "end_ms": round(float(p.t_s[-1]) * 1e3, 4) if p.t_s.size else None,
+        "lanes": [],
+    }
+    if p.reason is not None:
+        return out
+
+    top = 1.1 * max(100.0, 100 * p.peak)
+    series = [("pns", "All axes", "ink-2", p.norm)]
+    series += [(f"g{a}", f"G{a}", _AXIS_COLOR[a], p.axes[a]) for a in "xyz"]
+    for lane_id, title, color, values in series:
+        t, v = _max_envelope(p.t_s, 100 * values, _PNS_MAX_POINTS)
+        out["lanes"].append(
+            {
+                "id": lane_id,
+                "title": title,
+                "unit": "%",
+                "color": color,
+                "kind": "line",
+                "segments": [_points(t, v, digits=2)],
+                "domain": [0.0, top],
+                "ticks": [0.0, 100.0],
+                "tick_labels": ["0", "100"],
+                "empty": False,
+                "fill": None,
+            }
+        )
+    return out
+
+
+def _pns_html(p: dict) -> str:
+    """The body of the "PNS prediction" card: the result, the table, the chart and its
+    explanation, or a note that there is no prediction."""
+    if p["reason"] is not None:
+        return f'<p class="muted">No PNS prediction: {html.escape(p["reason"])}.</p>'
+
+    peak = p["peak_percent"]
+    if peak >= 100:
+        status = (
+            '<p class="status bad"><span aria-hidden="true">✕</span> '
+            f"Predicted PNS peak {peak:.1f} % is at or above the 100 % limit.</p>"
+        )
+    else:
+        status = (
+            '<p class="status good"><span aria-hidden="true">✓</span> '
+            f"Predicted PNS peak {peak:.1f} % is below the 100 % limit.</p>"
+        )
+    if p["example"]:
+        source = (
+            "<p><strong>Example hardware, not a real scanner.</strong> Run "
+            "<code>seq-report</code> with <code>--gradient-asc PATH</code> and the gradient "
+            ".asc file of your scanner for a real prediction.</p>"
+        )
+        hardware = p["hardware"]
+    else:
+        source = ""
+        hardware = f"{p['hardware']} ({p['asc_file']})"
+    axes = p["axis_peaks_percent"]
+    table = _table(
+        ["Quantity", "Value"],
+        [
+            ["Hardware", hardware],
+            ["Peak, all axes (%)", f"{peak:.1f} at {p['peak_time_ms']:.3f} ms"],
+            *[[f"Peak, G{a} (%)", f"{axes[a]:.1f}"] for a in "xyz"],
+        ],
+    )
+    aria = (
+        "PNS prediction: all axes, Gx, Gy and Gz in percent of the stimulation limit "
+        f"against time, peak {peak:.1f} %"
+    )
+    chart = (
+        '<div class="chart" id="pns-chart">'
+        f'<svg id="pns-diagram" tabindex="0" role="img" aria-label="{html.escape(aria)}"></svg>'
+        '<div class="tip" id="pns-tip" hidden></div></div>'
+    )
+    note = (
+        '<p class="muted">The prediction is the SAFE model (Hebrank and Gebhardt) in pypulseq '
+        "<code>calculate_pns</code>, a port of safe_pns_prediction by Szczepankiewicz and "
+        "Witzel. Each axis is its predicted stimulation as a percent of that axis's "
+        "stimulation limit. All axes is the root-sum-of-squares of the three, and the check "
+        "passes below 100 %. The gradients are sampled at the gradient raster time up to the "
+        "last gradient point. When there are more than "
+        f"{_PNS_MAX_POINTS} samples, each lane draws the maximum of each run of samples. The "
+        "model can be inaccurate, and the scanner's own stimulation monitor decides: record "
+        "the PNS level that the scanner reports.</p>"
+    )
+    return status + source + table + chart + note
+
+
+def render_report(
+    seq: pp.Sequence, title: str, gradient_asc: str | Path | None = None
+) -> tuple[str, list[dict]]:
     """The report HTML, and the timing errors it lists."""
     errors = timing_errors(seq)
     data = sequence_data(seq)
     data["spectrum"] = spectrum_data(seq)
+    data["pns"] = pns_data(seq, gradient_asc)
     data["pulses"] = pulse_profile_data(seq)
     data["column"] = column_data(seq)
     blocks = data["blocks"]
@@ -738,6 +856,7 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
         .replace("__FIRST_ADC_MS__", f"{data['first_adc_window_ms']:.3g}")
         .replace("__FULL_MS__", f"{data['duration_ms']:g}")
         .replace("__SPECTRUM__", _spectrum_html(data["spectrum"]))
+        .replace("__PNS__", _pns_html(data["pns"]))
         .replace("__DEFINITIONS__", definitions)
         .replace("__PULSE_TABLE__", pulse_table)
         .replace("__PULSE_CHARTS__", pulse_charts)
@@ -750,9 +869,12 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
     return page, errors
 
 
-def write_report(seq: pp.Sequence, path: Path | str, title: str) -> list[dict]:
-    """Write the report to `path`. Returns the timing errors."""
-    page, errors = render_report(seq, title)
+def write_report(
+    seq: pp.Sequence, path: Path | str, title: str, gradient_asc: str | Path | None = None
+) -> list[dict]:
+    """Write the report to `path`. Returns the timing errors. `gradient_asc` is the
+    scanner's gradient .asc file for the PNS prediction, or None for the example hardware."""
+    page, errors = render_report(seq, title, gradient_asc)
     Path(path).write_text(page, encoding="utf-8")
     return errors
 
@@ -763,10 +885,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("sequence", choices=sorted(SEQUENCES))
     parser.add_argument("output", nargs="?", help="default: <sequence>.report.html")
+    parser.add_argument(
+        "--gradient-asc",
+        type=Path,
+        metavar="PATH",
+        help="the scanner's gradient .asc file for the PNS prediction "
+        "(default: pypulseq's example hardware, not a real scanner)",
+    )
     args = parser.parse_args(argv)
 
     out = Path(args.output or f"{args.sequence}.report.html")
-    errors = write_report(SEQUENCES[args.sequence](), out, title=args.sequence)
+    errors = write_report(
+        SEQUENCES[args.sequence](), out, title=args.sequence, gradient_asc=args.gradient_asc
+    )
     status = "passed" if not errors else f"failed with {len(errors)} errors"
     print(f"Wrote {out} (timing check {status})")
     return 1 if errors else 0
@@ -887,6 +1018,11 @@ RF phase is drawn where |B1| is above 1% of that pulse's peak.</p>
 <section class="card" id="gradient-spectrum">
 <h2>Gradient spectrum</h2>
 __SPECTRUM__
+</section>
+
+<section class="card" id="pns">
+<h2>PNS prediction</h2>
+__PNS__
 </section>
 
 <section class="card" id="pulse-profiles">
@@ -1209,6 +1345,18 @@ _SCRIPT = """
         svg.setAttribute("aria-label", db ? `${ariaLabel}, in dB relative to the RSS peak` : ariaLabel);
       });
     }
+  }
+
+  if (DATA.pns.reason === null) {
+    laneChart({
+      svg: document.getElementById("pns-diagram"),
+      chart: document.getElementById("pns-chart"),
+      tip: document.getElementById("pns-tip"),
+      lanes: DATA.pns.lanes,
+      xDomain: [0, DATA.pns.end_ms],
+      xLabel: "Time (ms)",
+      cursorText: v => `t = ${v.toFixed(3)} ms`,
+    });
   }
 
   // The column cross-section map: a canvas raster (the product of the two profiles) with

@@ -2,10 +2,11 @@ import json
 import math
 import re
 
+import numpy as np
 import pypulseq as pp
 import pytest
 
-from vb_pulseq import column, report, spin_echo
+from vb_pulseq import column, pns, report, spin_echo
 
 
 @pytest.fixture(scope="module")
@@ -423,3 +424,73 @@ def test_rf_exposure_card_without_rf(tmp_path):
     out = tmp_path / "no_rf.report.html"
     report.write_report(seq, out, title="no rf")
     assert '<p class="muted">No RF pulses.</p>' in out.read_text()
+
+
+def test_pns_data_for_spin_echo(default_seq):
+    data = report.pns_data(default_seq)
+    assert data["reason"] is None
+    assert data["example"] is True
+    assert data["asc_file"] is None
+    assert data["hardware"] == pns.EXAMPLE_HARDWARE
+    assert 0 < data["peak_percent"] < 100
+    assert data["peak_percent"] >= max(data["axis_peaks_percent"].values())
+    assert [lane["id"] for lane in data["lanes"]] == ["pns", "gx", "gy", "gz"]
+    for lane in data["lanes"]:
+        assert lane["unit"] == "%"
+        assert lane["domain"] == [0.0, pytest.approx(110)]
+        assert 0 < len(lane["segments"][0]) <= report._PNS_MAX_POINTS
+    all_axes = data["lanes"][0]["segments"][0]
+    assert max(v for _, v in all_axes) == pytest.approx(data["peak_percent"], abs=0.01)
+    assert all_axes[-1][0] == data["end_ms"]
+
+
+def test_max_envelope_keeps_the_maximum_of_each_run():
+    t = np.arange(10_001) * 1e-5
+    values = np.zeros(10_001)
+    values[7_777] = 3.0
+    et, ev = report._max_envelope(t, values, 4000)
+    assert len(ev) == len(et) <= 4000
+    assert ev.max() == 3.0
+    assert et[0] == 0
+
+
+def test_report_has_pns_card(default_seq, tmp_path):
+    out = tmp_path / "se.report.html"
+    report.write_report(default_seq, out, title="vb-spin-echo")
+    page = out.read_text()
+
+    card = page[page.index('id="pns"') : page.index('id="pulse-profiles"')]
+    assert "<h2>PNS prediction</h2>" in card
+    assert "is below the 100 % limit" in card
+    assert "Example hardware, not a real scanner." in card
+    assert f"<td>{pns.EXAMPLE_HARDWARE}</td>" in card
+    for label in ("Peak, all axes (%)", "Peak, Gx (%)", "Peak, Gy (%)", "Peak, Gz (%)"):
+        assert f"<td>{label}</td>" in card
+    assert 'id="pns-diagram"' in card
+    assert (
+        page.index('id="gradient-spectrum"')
+        < page.index('id="pns"')
+        < page.index('id="pulse-profiles"')
+    )
+
+
+def test_main_with_gradient_asc_over_the_limit(tmp_path, write_gradient_asc):
+    asc = write_gradient_asc(limit_scale=0.1)
+    out = tmp_path / "se.report.html"
+    # PNS over the limit is reported in the card; it does not change the exit code.
+    assert report.main(["vb-spin-echo-5mm-bw260", str(out), "--gradient-asc", str(asc)]) == 0
+    page = out.read_text()
+    card = page[page.index('id="pns"') : page.index('id="pulse-profiles"')]
+    assert "is at or above the 100 % limit" in card
+    assert f"<td>MP_GPA_TEST ({asc.name})</td>" in card
+    assert "Example hardware" not in card
+
+
+def test_report_without_gradients_has_no_pns_chart(tmp_path):
+    seq = pp.Sequence(spin_echo.prisma_system())
+    seq.add_block(pp.make_delay(0.1))
+    out = tmp_path / "no_gradients_pns.report.html"
+    report.write_report(seq, out, title="no gradients")
+    page = out.read_text()
+    assert '<p class="muted">No PNS prediction: no gradients.</p>' in page
+    assert 'id="pns-diagram"' not in page

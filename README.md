@@ -11,7 +11,7 @@ Pulseq sequences written with pypulseq.
 
 ## Review report
 
-`seq-report <sequence> [out.html]` (`<sequence>` is
+`seq-report <sequence> [out.html] [--gradient-asc PATH]` (`<sequence>` is
 `vb-spin-echo-<width>-bw<bandwidth>`, for example `vb-spin-echo-5mm-bw260`)
 builds a sequence, runs the pypulseq
 timing check, and writes one self-contained HTML file: the timing-check
@@ -50,6 +50,14 @@ window. The sequence is taken as one period that repeats, for example one TR.
 The values come only from the RF amplitudes, so they do not depend on the
 scanner. The card does not estimate SAR in W/kg, which depends on the patient
 and the transmit coil.
+
+The PNS prediction card runs the SAFE peripheral nerve stimulation model
+(pypulseq `calculate_pns`). It gives the predicted peak for all axes and for
+each axis, as a percent of the stimulation limit, with a chart against time.
+Give the scanner's gradient `.asc` file with `--gradient-asc PATH`. The file is
+confidential: keep it outside this repository. Without the file, the card uses
+pypulseq's example hardware, which is not a real scanner, and says so. A peak
+at or above 100 % is shown in the card and does not change the exit code.
 
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.
