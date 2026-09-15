@@ -37,6 +37,6 @@ unit tests.
 - A recommendation: keep the current pulses, add the 1.08× thickness scale, or
   change the design.
 
-Do this before scanner tests 5 and 12 in
+Do this before scanner tests 7 and 16 in
 [docs/scanner-test-plan.md](docs/scanner-test-plan.md), so that the measured
 widths can be compared with the expected range for a given B1 error.

@@ -11,14 +11,18 @@ def params(request):
     return replace(se.VARIANTS[request.param], num_repetitions=2)
 
 
-def test_variants_are_5mm_and_3mm_columns():
-    widths = {name: p.slice_thickness for name, p in se.VARIANTS.items()}
-    assert widths == pytest.approx({"5mm": 5e-3, "3mm": 3e-3})
-
-
 @pytest.fixture(scope="module")
 def seq(params):
     return se.build_sequence(params)
+
+
+def test_variants_cover_column_widths_and_bandwidths():
+    expected = {f"{w}_bw{bw}" for w in ("5mm", "3mm") for bw in (100, 260, 650)}
+    assert set(se.VARIANTS) == expected
+    for name, p in se.VARIANTS.items():
+        assert se.variant_name(p) == name
+        assert p.te == pytest.approx(20e-3)
+        assert (p.fov_readout, p.readout_matrix, p.readout_oversampling) == (0.128, 256, 2)
 
 
 def test_timing_check_passes(seq):
@@ -30,23 +34,55 @@ def test_tr(seq, params):
     assert seq.duration()[0] == pytest.approx(params.num_repetitions * params.tr)
 
 
+def _num_samples(params):
+    return params.readout_matrix * params.readout_oversampling
+
+
 def test_echo_is_centered_in_adc_at_te(seq, params):
     _, _, t_ex, t_ref, t_adc = seq.calculate_kspace()
-    t_adc = np.asarray(t_adc).reshape(params.num_repetitions, params.num_samples)
+    t_adc = np.asarray(t_adc).reshape(params.num_repetitions, _num_samples(params))
     for ex, ref, adc in zip(t_ex, t_ref, t_adc):
         echo = (adc[0] + adc[-1]) / 2
         assert ref - ex == pytest.approx(params.te / 2, abs=1e-6)
         assert echo - ref == pytest.approx(params.te / 2, abs=1e-6)
 
 
-def test_no_readout_or_phase_encoding_and_column_refocused(seq):
-    k_adc = seq.calculate_kspace()[0]
-    assert np.abs(k_adc[0]).max() == 0
-    assert np.abs(k_adc[1:]).max() < 1e-6  # 1/m
+def test_readout_encodes_fov_at_resolution_with_oversampling(seq, params):
+    k_adc = np.asarray(seq.calculate_kspace()[0])
+    kx = k_adc[0].reshape(params.num_repetitions, _num_samples(params))
+    dk = 1 / (params.readout_oversampling * params.fov_readout)  # 1/m, ADC FOV 256 mm
+    for line in kx:
+        assert np.diff(line) == pytest.approx(dk)
+        assert line[-1] - line[0] + dk == pytest.approx(params.readout_matrix / params.fov_readout)
+        assert line[0] + line[-1] == pytest.approx(0, abs=0.01 * dk)  # echo at the center
+    assert np.abs(k_adc[1:]).max() < 1e-6  # no phase encoding; column refocused
+
+
+def _blocks(seq):
+    return [seq.get_block(i) for i in seq.block_events]
+
+
+def _readout_block(seq):
+    return next(b for b in _blocks(seq) if b.adc is not None)
+
+
+def test_bandwidth_per_pixel(seq, params):
+    adc = _readout_block(seq).adc
+    assert adc.num_samples == _num_samples(params)
+    bandwidth = 1 / (adc.num_samples * adc.dwell)
+    assert bandwidth == pytest.approx(params.bandwidth_per_pixel, rel=0.01)
+    assert seq.definitions["BandwidthPerPixel"] == pytest.approx(bandwidth)
+    assert seq.definitions["ReadoutOversamplingFactor"] == pytest.approx(2)
+
+
+def test_readout_prephaser_is_before_the_refocusing_pulse(seq):
+    rephaser = seq.get_block(2)
+    assert rephaser.rf is None and rephaser.gz is not None and rephaser.gx is not None
+    assert rephaser.gx.area == pytest.approx(_readout_block(seq).gx.area / 2)
 
 
 def _rf_blocks(seq):
-    return [b for b in map(seq.get_block, seq.block_events) if b.rf is not None]
+    return [b for b in _blocks(seq) if b.rf is not None]
 
 
 def test_pulses_select_orthogonal_axes_with_equal_thickness(seq, params):
@@ -96,24 +132,21 @@ def test_column_cross_section_is_roughly_square(seq, params):
 
 
 def test_crushers_are_on_the_refocusing_axis(seq):
-    block_ids = list(seq.block_events)
-    ref_id = next(i for i in block_ids if seq.get_block(i).rf is not None and i > 1)
-    pos = block_ids.index(ref_id)
-    before, after = (seq.get_block(block_ids[pos + d]) for d in (-1, 1))
+    blocks = _blocks(seq)
+    pos = next(i for i, b in enumerate(blocks) if b.rf is not None and b.rf.use == "refocusing")
+    before, after = blocks[pos - 1], blocks[pos + 1]
     for crusher in (before, after):
         assert crusher.gx is None and crusher.gz is None and crusher.gy is not None
     assert before.gy.area == pytest.approx(after.gy.area)
 
 
-def test_name_definition_has_column_width(seq, params):
-    assert seq.definitions["Name"] == f"vb_spin_echo_{params.slice_thickness * 1e3:g}mm"
+def test_name_definition(seq, params):
+    assert seq.definitions["Name"] == f"vb_spin_echo_{se.variant_name(params)}"
 
 
 def test_fov_definition(seq, params):
     fov = seq.definitions["FOV"]
-    assert fov == pytest.approx(
-        [params.fov_readout, params.slice_thickness, params.slice_thickness]
-    )
+    assert fov == pytest.approx([0.128, params.slice_thickness, params.slice_thickness])
 
 
 def test_ui_positioning_is_enabled_from_the_first_block(seq):
@@ -127,12 +160,12 @@ def test_ui_positioning_is_enabled_from_the_first_block(seq):
         assert not np.any(labels[flag])
 
 
-def test_rf_has_no_frequency_offset(seq):
-    # The interpreter derives the frequency of each pulse from its select
-    # gradient and the UI position.
-    for block in _rf_blocks(seq):
-        assert block.rf.freq_offset == 0
-        assert getattr(block.rf, "freq_ppm", 0) == 0
+def test_rf_and_adc_have_no_frequency_offset(seq):
+    # The interpreter derives the RF and ADC frequencies from the gradients and
+    # the UI position.
+    for event in [b.rf for b in _rf_blocks(seq)] + [_readout_block(seq).adc]:
+        assert event.freq_offset == 0
+        assert getattr(event, "freq_ppm", 0) == 0
 
 
 def test_short_te_is_rejected():
@@ -140,12 +173,41 @@ def test_short_te_is_rejected():
         se.build_sequence(se.SpinEchoParams(te=5e-3))
 
 
-def test_main_writes_both_column_widths(tmp_path):
+def test_narrow_bandwidth_does_not_fit_te_20ms():
+    with pytest.raises(ValueError, match="too short"):
+        se.build_sequence(se.SpinEchoParams(bandwidth_per_pixel=50))
+
+
+def test_bandwidth_table_limits():
+    rows = {row["requested"]: row for row in se.bandwidth_table((50, 260, 700))}
+    assert "error" in rows[700]  # readout gradient above 32 mT/m
+    assert rows[50]["shortest_te"]["5mm"] > 20e-3
+    assert rows[260]["shortest_te"]["3mm"] < 20e-3
+    assert rows[260]["dwell"] == pytest.approx(7.5e-6)
+
+
+def test_shortest_te_from_table_builds_and_one_step_shorter_does_not():
+    te = se.bandwidth_table((260,))[0]["shortest_te"]["5mm"]
+    params = se.SpinEchoParams(bandwidth_per_pixel=260, te=te)
+    ok, report = se.build_sequence(params).check_timing()
+    assert ok, report
+    with pytest.raises(ValueError, match="too short"):
+        se.build_sequence(replace(params, te=te - 20e-6))
+
+
+def test_bandwidths_main_prints_table(capsys):
+    se.bandwidths_main(["100", "700"])
+    out = capsys.readouterr().out
+    assert "exceeds the system limit" in out
+    assert "     100 " in out
+
+
+def test_main_writes_every_variant(tmp_path):
     se.main([str(tmp_path / "out")])
-    for width in se.VARIANTS:
-        text = (tmp_path / "out" / f"vb_spin_echo_{width}.seq").read_text()
+    for name in se.VARIANTS:
+        text = (tmp_path / "out" / f"vb_spin_echo_{name}.seq").read_text()
         assert "[BLOCKS]" in text
-        assert f"Name vb_spin_echo_{width}" in text
+        assert f"Name vb_spin_echo_{name}" in text
         assert "extension LABELSET" in text
         for flag in se.UI_POSITIONING_FLAGS:
             assert f" 0 {flag}\n" in text
