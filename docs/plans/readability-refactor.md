@@ -22,7 +22,7 @@ Base: `origin/main` at `7f29eb7`.
 | T2 | `sonnet` sub-agent. Clear specification, some judgment. |
 | T3 | `opus` sub-agent. Design or subtle correctness. |
 | Group | Tasks in the same group run at the same time. Groups run in order: G1, then G2. |
-| Output check | The byte-for-byte comparison in Phase 0. |
+| Output check | The byte-for-byte comparison of `scripts/refactor-outputs` results. See "Output check for a phase" in Phase 0. |
 
 ## Rules for all phases
 
@@ -67,7 +67,8 @@ flowchart LR
   P7 --> P8
 ```
 
-- Phase 1 goes first. Phases 2 and 5 use its helpers.
+- PR #26 (Phase 0, `scripts/refactor-outputs`) merges first. Every later phase uses the script.
+- Phase 1 goes next. Phases 2 and 5 use its helpers.
 - After Phase 1 merges, two tracks run at the same time in different worktrees and sessions:
   - Sequence track: Phase 2, then 3, then 4.
   - Report track: Phases 5 and 6 at the same time, then Phase 7.
@@ -84,37 +85,59 @@ No other file is in two phases of different tracks.
 
 ---
 
-## Phase 0: baseline and output check (no PR)
+## Phase 0: baseline and output check (`chore/refactor-outputs`)
 
-Goal: make the reference outputs that each later phase must match.
+Status: done on 2026-09-15, at `7f29eb7`. PR #26 adds the script for Task 0.2. It must merge before Phase 1 starts.
 
-### Task 0.1: baseline worktree (M)
+Goal: make the output check that each later phase uses.
+
+### Task 0.1: baseline worktree (M, done)
 
 Tier reason: git writes and dependency sync. Only the main agent can do these.
 
 1. Create the baseline: `git -C /Users/dylan/dev/vb_pulseq worktree add --detach .worktrees/base origin/main`.
 2. Sync its dependencies one time.
 
-### Task 0.2: output script (M)
+### Task 0.2: output script (M, done)
 
 Tier reason: the script is short, and the main agent runs it in every phase.
 
-Write a script in the session scratchpad, not in the repository. It takes a worktree and an output directory. It writes:
+The script is `scripts/refactor-outputs` in the repository. Each session and each track uses the same version from git. Run it in the devShell:
+
+```bash
+nix develop --command scripts/refactor-outputs <worktree> <out_dir>
+```
+
+It deletes `<out_dir>` first. Then it writes:
 
 1. The six `.seq` files from `uv run vb-spin-echo <out>/seq`.
 2. The standard output of `uv run vb-spin-echo-bandwidths` to `<out>/bandwidths.txt`.
 3. The `.seq` file for `5mm_bw260` at `shortest_tr`, from a short Python command.
 4. `seq-report` HTML for `vb-spin-echo-5mm-bw260` and `vb-spin-echo-3mm-bw100`. Each report takes about 30 s.
 
-Do not compare the "Wrote ..." lines. They contain the path.
+It does not keep the "Wrote ..." lines. They contain the path. One run takes about 100 s.
 
-### Task 0.3: check that the outputs repeat (M)
+### Task 0.3: check that the outputs repeat (M, done)
 
 1. Run the script two times in the baseline, to two directories.
 2. Compare with `diff -r`.
 3. If a file differs (for example a time stamp), find the cause. Remove that part before you compare, and record it in the script.
 
-The output check for a phase is: run the script in the phase worktree, then `diff -r` against the baseline output.
+Result: the two runs at `7f29eb7` were identical. Nothing had to be removed. A one-byte change to a copied `.seq` file made `diff -r` fail.
+
+### Output check for a phase (M)
+
+The reference outputs are not kept between sessions. Make them again in each phase:
+
+1. Refresh the baseline: `git -C /Users/dylan/dev/vb_pulseq/.worktrees/base checkout --detach origin/main`. Run `git fetch origin` first.
+2. If `uv.lock` changed, sync the baseline dependencies.
+3. Run the phase worktree's `scripts/refactor-outputs` for the baseline, to `<scratchpad>/base`.
+4. Run it for the phase worktree, to `<scratchpad>/phase`.
+5. Run `diff -r <scratchpad>/base <scratchpad>/phase`. The directories must be identical.
+
+Use the script of the phase worktree for both runs. Then a change to the script in a phase applies to both sides.
+
+Do not run two output checks at the same time on the same baseline worktree. The two tracks can refresh `.worktrees/base` to different commits.
 
 ---
 
@@ -301,6 +324,8 @@ Tier reason: a rename with a list of exceptions. The exceptions are exact.
    - the `ColumnCrossSection` and `PulseProfile` fields.
 3. If D1 is "unit in the name": rename the other `SpinEchoParams` fields with the names that the main agent gives. If D1 is "comment": make no change.
 4. Run `uv run pytest -q`.
+
+Note for the output check: `scripts/refactor-outputs` uses `SpinEchoParams.tr` in its shortest-TR command. The phase worktree's script also runs on the baseline, which keeps the old name. If D1 renames `tr`, the main agent changes the script in this phase so that it works with both names. Then the main agent runs the output check.
 
 ### Task 4.2: helper for the select axis (T1, G1)
 
@@ -504,7 +529,7 @@ Generate the "Sequences under test" tables in `docs/scanner-test-plan.md` from `
 
 | Phase | Branch | Tasks (tier, group) | Runs at the same time as | Waits for |
 |---|---|---|---|---|
-| 0 | none | 0.1 M, 0.2 M, 0.3 M | none | none |
+| 0 | `chore/refactor-outputs` (PR #26) | 0.1 M, 0.2 M, 0.3 M (all done) | none | none |
 | 1 | `refactor/seq-utils` | 1.1 M, 1.2 T2 G1, 1.3 T2 G2, 1.4 T1 G2, 1.5 T1 G2, 1.6 T1 G2 | none | 0 |
 | 2 | `refactor/spin-echo-one-tr` | 2.1 T3 G1, 2.2 T1 G1, 2.3 T1 G2 | 5, 6 | 1 |
 | 3 | `refactor/bandwidths-module` | 3.1 T2 G1, 3.2 M | 5, 6, 7 | 2 |
