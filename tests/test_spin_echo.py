@@ -4,6 +4,8 @@ import numpy as np
 import pytest
 
 from vb_pulseq import spin_echo as se
+from vb_pulseq.profile_metrics import fwhm
+from vb_pulseq.rf_sim import cayley_klein
 
 
 @pytest.fixture(scope="module", params=sorted(se.VARIANTS))
@@ -120,37 +122,15 @@ def test_pulses_select_orthogonal_axes_with_equal_thickness(seq, params):
     assert bandwidth / abs(ref.gy.amplitude) == pytest.approx(params.slice_thickness)
 
 
-def _cayley_klein(rf, grad, x):
-    """Cayley-Klein alpha, beta after a pulse, at positions x (m) along its select gradient."""
-    dt = rf.t[1] - rf.t[0]
-    phi = 2 * np.pi * grad.amplitude * x * dt  # rad per sample, off-resonance
-    a = np.ones(len(x), complex)
-    b = np.zeros(len(x), complex)
-    for sample in np.asarray(rf.signal):
-        b1 = 2 * np.pi * sample * dt  # rad, complex
-        theta = np.hypot(abs(b1), phi)
-        safe = np.where(theta == 0, 1.0, theta)
-        s, c = np.sin(theta / 2), np.cos(theta / 2)
-        ak = c - 1j * (phi / safe) * s
-        bk = -1j * (b1 / safe) * s
-        a, b = ak * a - np.conj(bk) * b, bk * a + np.conj(ak) * b
-    return a, b
-
-
-def _fwhm(x, profile):
-    above = x[profile >= profile.max() / 2]
-    return above.max() - above.min()
-
-
 def test_column_cross_section_is_roughly_square(seq, params):
     # Excitation |Mxy| along z and crushed refocusing |beta|^2 along y, both
     # from a Bloch simulation of the pulses in the sequence.
     x = np.linspace(-2, 2, 401) * params.slice_thickness
     ex, ref = _rf_blocks(seq)[:2]
-    a, b = _cayley_klein(ex.rf, ex.gz, x)
-    width_z = _fwhm(x, np.abs(2 * np.conj(a) * b))
-    _, b = _cayley_klein(ref.rf, ref.gy, x)
-    width_y = _fwhm(x, np.abs(b) ** 2)
+    a, b = cayley_klein(ex.rf.signal, ex.rf.t[1] - ex.rf.t[0], ex.gz.amplitude, x)
+    width_z = fwhm(x, np.abs(2 * np.conj(a) * b))
+    _, b = cayley_klein(ref.rf.signal, ref.rf.t[1] - ref.rf.t[0], ref.gy.amplitude, x)
+    width_y = fwhm(x, np.abs(b) ** 2)
     assert width_z == pytest.approx(params.slice_thickness, rel=0.1)
     assert width_y == pytest.approx(params.slice_thickness, rel=0.1)
 

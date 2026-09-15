@@ -2,6 +2,18 @@
 
 Work that is planned but not started. Delete an item when its PR merges.
 
+## RF pulse profiles and column cross-section in `seq-report`
+
+**Why.** The report shows the RF waveforms but not what they excite. A Bloch
+simulation of each pulse shows its slice profile, and the column
+cross-section shows how square the refocused column is.
+
+**What.** Phases 2 to 4 of
+[docs/plan-report-rf-profiles.md](docs/plan-report-rf-profiles.md): profile
+analysis for any sequence, a card for RF pulse profiles, and a card for the
+column cross-section. Phase 1 moved the simulation into `vb_pulseq.rf_sim`.
+Delete this item with the plan file, in the PR for Phase 4.
+
 ## Simulate B1 error tolerance of the vb-spin-echo column
 
 **Why.** The SLR pulses in `vb-spin-echo` match the column widths only at the
@@ -27,9 +39,9 @@ column can lose signal and stop being square.
 - Optional reference: an adiabatic refocusing pair, as in LASER or semi-LASER. It
   costs more SAR and a longer TE.
 
-**How.** Reuse the Cayley-Klein simulation (`_cayley_klein`, `_fwhm`) in
-`tests/test_spin_echo.py`. Put the study in a script or notebook, not in the
-unit tests.
+**How.** Reuse the Cayley-Klein simulation (`vb_pulseq.rf_sim.cayley_klein`)
+and the width function (`vb_pulseq.profile_metrics.fwhm`). Put the study in a
+script or notebook, not in the unit tests.
 
 **Output.**
 
