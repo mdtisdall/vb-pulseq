@@ -27,6 +27,8 @@ Base: `origin/main` at `7f29eb7`.
 ## Rules for all phases
 
 1. Start each phase with the `start-task` skill. Finish it with the `ship` skill.
+   `start-task` accepts only the branch types `feature`, `fix`, `docs` and `chore`. Use `feature/<name>` for a refactor phase.
+   Start the commit message and the PR title with `refactor:`, as in PR #11.
 2. Run `nix develop --command uv sync --frozen` one time in each new worktree. Do this before any sub-agent starts.
 3. Give each sub-agent the prompt template from the `parallel-agents` skill.
 4. Two tasks in the same group must not own the same file.
@@ -141,7 +143,9 @@ Do not run two output checks at the same time on the same baseline worktree. The
 
 ---
 
-## Phase 1: shared helpers (`refactor/seq-utils`)
+## Phase 1: shared helpers (`feature/seq-utils`)
+
+Status: PR #27, opened on 2026-09-15. `scripts/check` passes (278 tests) and the output check is identical to `7badd4d`.
 
 Review items: 2.3 (block walk, `GAMMA`, `_hold_samples`, `SliceThickness` lookup, `moments.pathway` docstring), and the tolerance and sample-time helpers from 2.1 (d) and (e).
 
@@ -152,7 +156,7 @@ Tier reason: other phases depend on these names. The main agent fixes them befor
 1. Write the signatures and docstrings for `src/vb_pulseq/seq_utils.py`:
    - `GAMMA` (Hz/T).
    - `TIME_TOLERANCE` (s).
-   - `iter_blocks(seq)`, which yields `(block_id, start_s, block)`.
+   - `iter_blocks(seq)`, which yields `BlockTiming(block_id, start_s, duration_s, block)`. The end of a block is `start_s + duration_s`. `rf_exposure.py` and `report.py` need that end time.
    - `hold_samples(rf, raster)`, moved from `rf_profiles._hold_samples`.
    - `sample_time(adc, i)`, which gives `adc.delay + (i + 0.5) * adc.dwell`.
    - `slice_thickness(seq)`, which gives the `SliceThickness` definition as a float, or None.
@@ -220,7 +224,7 @@ Tier reason: two small replacements.
 
 ---
 
-## Phase 2: one literal TR in `spin_echo.py` (`refactor/spin-echo-one-tr`)
+## Phase 2: one literal TR in `spin_echo.py` (`feature/spin-echo-one-tr`)
 
 Review items: 2.1 (a), (b), (c), (d), (e), (g). Test item: the hard-coded block numbers in 2.4.
 
@@ -277,7 +281,7 @@ Note: step 6 is a small design change. If the T1 result is not clean, the main a
 
 ---
 
-## Phase 3: bandwidth module (`refactor/bandwidths-module`)
+## Phase 3: bandwidth module (`feature/bandwidths-module`)
 
 Review item: 2.1 (h).
 
@@ -307,7 +311,7 @@ Run `scripts/check` and the output check. `bandwidths.txt` must be identical.
 
 ---
 
-## Phase 4: names, units and comments (`refactor/spin-echo-names`)
+## Phase 4: names, units and comments (`feature/spin-echo-names`)
 
 Review items: 2.1 (f) and (i). Needs D1, D2 and D6.
 
@@ -358,7 +362,7 @@ Tier reason: edits with exact text from D2 and D6.
 
 ---
 
-## Phase 5: report template, style and script as files (`refactor/report-assets`)
+## Phase 5: report template, style and script as files (`feature/report-assets`)
 
 Review items: 2.2 (package data, template substitution).
 
@@ -385,7 +389,7 @@ Note: hatchling puts non-Python files in the package directory into the wheel. T
 
 ---
 
-## Phase 6: one Lane dataclass (`refactor/report-lane`)
+## Phase 6: one Lane dataclass (`feature/report-lane`)
 
 Review items: 2.2 (Lane dataclass, `column_data`).
 
@@ -408,7 +412,7 @@ Run `scripts/check` and the output check. The HTML must be identical, including 
 
 ---
 
-## Phase 7: report package (`refactor/report-package`)
+## Phase 7: report package (`feature/report-package`)
 
 Review item: 2.2 (one module for each card). Needs D3. Starts after Phases 5 and 6 merge.
 
@@ -468,7 +472,7 @@ Tier reason: delete the copied functions and add imports.
 
 ---
 
-## Phase 8: tests (`refactor/tests-layout`)
+## Phase 8: tests (`feature/tests-layout`)
 
 Review item: 2.4 (repeated checks, test layout). Needs D4. Starts after Phases 4 and 7 merge.
 
@@ -530,14 +534,14 @@ Generate the "Sequences under test" tables in `docs/scanner-test-plan.md` from `
 | Phase | Branch | Tasks (tier, group) | Runs at the same time as | Waits for |
 |---|---|---|---|---|
 | 0 | `chore/refactor-outputs` (PR #26) | 0.1 M, 0.2 M, 0.3 M (all done) | none | none |
-| 1 | `refactor/seq-utils` | 1.1 M, 1.2 T2 G1, 1.3 T2 G2, 1.4 T1 G2, 1.5 T1 G2, 1.6 T1 G2 | none | 0 |
-| 2 | `refactor/spin-echo-one-tr` | 2.1 T3 G1, 2.2 T1 G1, 2.3 T1 G2 | 5, 6 | 1 |
-| 3 | `refactor/bandwidths-module` | 3.1 T2 G1, 3.2 M | 5, 6, 7 | 2 |
-| 4 | `refactor/spin-echo-names` | 4.1 T1 G1, 4.2 T1 G1, 4.3 T1 G2 | 5, 6, 7 | 3, D1, D2, D6 |
-| 5 | `refactor/report-assets` | 5.1 T2 G1 | 2, 3, 4, 6 | 1 |
-| 6 | `refactor/report-lane` | 6.1 T2 G1 | 2, 3, 4, 5 | 1 |
-| 7 | `refactor/report-package` | 7.1 M G1, 7.2 T1 ×6 G2, 7.3 T1 G3 | 2, 3, 4 | 5, 6, D3 |
-| 8 | `refactor/tests-layout` | 8.1 T2 G1, 8.2 M, 8.3 M G2, 8.4 T1 G3 | none | 4, 7, D4 |
+| 1 | `feature/seq-utils` | 1.1 M, 1.2 T2 G1, 1.3 T2 G2, 1.4 T1 G2, 1.5 T1 G2, 1.6 T1 G2 | none | 0 |
+| 2 | `feature/spin-echo-one-tr` | 2.1 T3 G1, 2.2 T1 G1, 2.3 T1 G2 | 5, 6 | 1 |
+| 3 | `feature/bandwidths-module` | 3.1 T2 G1, 3.2 M | 5, 6, 7 | 2 |
+| 4 | `feature/spin-echo-names` | 4.1 T1 G1, 4.2 T1 G1, 4.3 T1 G2 | 5, 6, 7 | 3, D1, D2, D6 |
+| 5 | `feature/report-assets` | 5.1 T2 G1 | 2, 3, 4, 6 | 1 |
+| 6 | `feature/report-lane` | 6.1 T2 G1 | 2, 3, 4, 5 | 1 |
+| 7 | `feature/report-package` | 7.1 M G1, 7.2 T1 ×6 G2, 7.3 T1 G3 | 2, 3, 4 | 5, 6, D3 |
+| 8 | `feature/tests-layout` | 8.1 T2 G1, 8.2 M, 8.3 M G2, 8.4 T1 G3 | none | 4, 7, D4 |
 
 Tier count: one T3 task (2.1). Six T2 tasks (1.2, 1.3, 3.1, 5.1, 6.1, 8.1). Most of the other sub-agent tasks are T1. The main agent keeps the interface design (1.1), all git writes, all syncs, all reviews and all output checks.
 
