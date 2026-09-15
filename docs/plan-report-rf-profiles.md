@@ -1,7 +1,8 @@
 # Plan: RF pulse profiles and column cross-section in `seq-report`
 
-Status: Phase 1 is done (PR 1). Phase 1 uses the recommendations for D1 and
-D2. D3 to D9 stay open until Phase 2 starts.
+Status: Phase 1 is done (#11). Phase 2 is done (PR 2, not
+merged). D3 uses the user's choice after its gate failed (see
+the table). The other decisions use the recommendations.
 
 This is a planning document. It stays in `docs/` while Phases 2 to 4 are not
 done. Each PR updates the status line above. Each PR also moves the lasting
@@ -31,8 +32,8 @@ Not in scope:
 - **Unique pulse:** one combination of RF event ID and gradient event IDs.
   These are columns 1 to 4 (rf, gx, gy, gz) of `seq.block_events`. A sequence
   with 2 repetitions uses the same IDs again.
-- **Nominal thickness (W):** the RF bandwidth divided by the select gradient
-  amplitude. The RF bandwidth is the FWHM of the magnitude of the RF spectrum.
+- **Nominal thickness (W):** the value of the `SliceThickness` definition of
+  the sequence (D3). The same W applies to each pulse.
 - **Tiers:** from the `parallel-agents` skill.
   - T1 is `haiku`, for mechanical work.
   - T2 is `sonnet`, for features that have a clear specification.
@@ -47,7 +48,7 @@ Each row gives the recommendation.
 |---|---|---|
 | D1 | Module names | `rf_sim.py` holds the Cayley-Klein simulation. `profile_metrics.py` holds the numbers from a 1D profile. `rf_profiles.py` finds the pulses in a sequence and simulates them. `column.py` holds the column cross-section. |
 | D2 | Signature of the simulation | `cayley_klein(signal, dt, gradient, x)`. The inputs are arrays in SI units: signal in Hz, dt in s, gradient in Hz/m, x in m. Tests can then use synthetic pulses without pypulseq events. The output must stay equal to the current function. |
-| D3 | Nominal thickness and range | Calculate W from the RF spectrum for each pulse. Simulate from −2W to +2W at 401 points. Show the `SliceThickness` definition in the table for reference only. |
+| D3 | Nominal thickness and range | W is the `SliceThickness` definition. If the sequence has no `SliceThickness` definition, each pulse gets its profiles, FWHM and edge width, but no numbers that use W (passband ripple, stopband level, residual phase). The reason is "no SliceThickness definition". Simulate from −2W to +2W at 401 points. Without W, simulate over ±2 × the thickness from the RF spectrum (the spectrum FWHM divided by the select gradient amplitude). |
 | D4 | Pulses that get a profile | A pulse gets a profile only if two conditions are true: the gradient is on one axis only, and the RF is fully inside the flat top of the trapezoid. Each other pulse gets a table row with flip angle, peak B1, RF energy and the reason for no profile. |
 | D5 | Profiles for each `rf.use` | `excitation`: \|Mxy\|, Mz and the phase of Mxy after the rephaser. `refocusing`: \|β\|². Other values: \|Mxy\| and Mz. |
 | D6 | Metric definitions | FWHM: the width where the profile is at or above 50% of its maximum. Edge width: the distance from 10% to 90% of the maximum, as the mean of the two edges. Passband ripple: (max − min) / max for \|x\| ≤ 0.4W. Stopband level: the maximum for \|x\| ≥ W, divided by the profile maximum. Residual phase: the peak-to-peak phase of Mxy for \|x\| ≤ 0.4W, in rad. Rephaser area: the gradient area on the select axis from the RF end to the end of the next block. |
@@ -55,9 +56,19 @@ Each row gives the recommendation.
 | D8 | Column map drawing | The map is the product of two 1D profiles. The browser calculates the product, so the JSON data holds only two vectors. A canvas shows the pixels. SVG shows the axes and the nominal rectangle. |
 | D9 | Column signal fraction | The signal inside the nominal rectangle, divided by the signal in the simulated area (±2W on each axis). The report shows the simulated area next to the number. |
 
-**Risk in D3:** the spectrum gives a correct thickness only for small flip
-angles. It can be wrong for the 180° pulse. A Phase 2 test compares W with
-5 mm and 3 mm, with a 5% tolerance. If the test fails, stop and ask.
+**D3 gate result (Phase 2):** the first recommendation calculated W from the
+FWHM of the RF spectrum. For vb-spin-echo, the error was −0.5% for the 90°
+pulses and +39.1% for the 180° pulses (6.95 mm for a 5 mm pulse). The user
+chose the `SliceThickness` definition instead. One definition cannot give a
+different W to each pulse.
+
+**Residual phase finding (Phase 2):** with the vb-spin-echo rephaser (exactly
+−0.5 of the flat-top area), the residual phase of the 90° pulse is 0.696 rad
+peak-to-peak for |x| ≤ 0.4W, for 5 mm and 3 mm. The cause is the
+minimum-phase α of the sigpy SLR `ex` design: Mxy = 2·conj(α)·β carries its
+phase. With `cancel_alpha_phs=True`, the residual is 0.140 rad. No rephaser
+area gives less than 0.1165 rad for the current pulse. The planned 0.1 rad
+limit was wrong. A change to the sequence is a separate task.
 
 ## Order of phases
 
@@ -150,9 +161,10 @@ part.
 2. Add `crushed_echo(b)`. It returns |β|².
 3. Add `precess(mxy, area, x)`. It applies the phase from a gradient area, in
    pypulseq units (1/m).
-4. **Sign test:** simulate the vb-spin-echo excitation pulse with its
-   rephaser. The residual phase must be below 0.1 rad for |x| ≤ 0.4W. With the
-   opposite sign, the phase must be much larger.
+4. **Sign test:** simulate a pulse, then zero RF under the same gradient.
+   The result must equal `precess` with the same area, and must not equal it
+   with the opposite area. The test with the vb-spin-echo rephaser moves to
+   task 2.3 (see the residual phase finding).
 5. **Test:** |Mxy|² + Mz² = 1 for random pulses.
 
 **Task 2.2: Profile metrics (T2)**
@@ -179,7 +191,8 @@ subtle part.
    - the RF end is at or before the end of the flat top.
 3. Calculate the flip angle (2π·|Σsignal·dt|, in degrees), peak B1 (µT) and RF
    energy (∫B1² dt, in µT²·ms).
-4. Calculate W (D3).
+4. Get W from the `SliceThickness` definition (D3). If the definition is
+   missing, calculate the simulation range from the RF spectrum.
 5. Calculate the rephaser area for excitation pulses (D6).
 6. Simulate the profiles (D5). Calculate the metrics (D6).
 7. Return one `PulseProfile` dataclass for each unique pulse. The dataclass
@@ -191,14 +204,33 @@ subtle part.
 8. Tests:
    - vb-spin-echo at 5 mm and at 3 mm gives 2 unique pulses. With
      `num_repetitions=2`, each pulse lists 2 blocks.
-   - W is within 5% of the slice thickness (the D3 gate).
+   - W equals the `SliceThickness` definition.
+   - A sequence without a `SliceThickness` definition gets profiles, FWHM and
+     edge width, and the reason "no SliceThickness definition" for the other
+     numbers.
    - Each FWHM is within 10% of the slice thickness.
-   - The residual phase of the excitation pulse is below 0.1 rad.
+   - The residual phase of the excitation pulse is below 1 rad (measured
+     0.696 rad). With the opposite rephaser sign, it is above 10 rad
+     (measured 30.9 rad).
    - A block pulse with no gradient gets the reason "no select gradient".
    - A pulse with gradients on two axes gets a reason.
 
-**Complete when:** the checks pass. Report the result of the D3 gate to the
-user.
+**As built (differences from the steps above):**
+
+- `PulseProfile` also has `notes` (for example "no SliceThickness
+  definition") and `rephaser_area` (1/m, excitation pulses only).
+- The pulse numbers and the simulation use the RF samples as they are when
+  the samples are uniform and fill `shape_dur`. Other shapes are
+  interpolated at the centers of RF raster intervals. For example, a
+  pypulseq block pulse has samples only at its start and end.
+- A gradient with zero amplitude is not a select gradient.
+- `axis` is set when exactly one axis has a gradient. This is also true for
+  the reasons "select gradient is not a trapezoid" and "RF is not inside
+  the flat top of the select gradient".
+- The profiles are relative to the slice center. RF frequency and phase
+  offsets are not simulated.
+
+**Complete when:** the checks pass.
 
 ---
 
@@ -211,7 +243,7 @@ user.
 Write this contract into both sub-agent prompts:
 
 - **JSON key:** `pulses` in the `seq-data` data. Each item has `blocks`,
-  `use`, `axis`, `reason`, `flip_deg`, `peak_b1_ut`, `energy_ut2_ms`,
+  `use`, `axis`, `reason`, `notes`, `flip_deg`, `peak_b1_ut`, `energy_ut2_ms`,
   `nominal_mm`, `x_mm`, `lanes` and `metrics`. Each lane has `id`, `title`,
   `unit` and `points`.
 - **HTML:** a section `id="pulse-profiles"`, the table header text, and the
@@ -273,6 +305,7 @@ Owns: `src/vb_pulseq/column.py`, `tests/test_column.py`,
 
 1. Add `column_cross_section(seq)`. Select the first excitation pulse and the
    first refocusing pulse that have different select axes. If no pair exists,
+   return a reason. If the sequence has no `SliceThickness` definition,
    return a reason.
 2. Return, for each axis:
    - the name, `x_mm` and the profile (|Mxy| or |β|²);
