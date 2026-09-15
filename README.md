@@ -24,7 +24,9 @@ The gradient spectrum card plots the spectrum of Gx, Gy, Gz and their
 root-sum-of-squares up to 2 kHz (the pypulseq `calculate_gradient_spectrum`
 method: 50 ms Hann windows, 50% overlap, maximum over windows). The acoustic
 resonance bands of the MAGNETOM Prisma gradient coil, 590 ± 50 Hz and
-1140 ± 110 Hz, are shaded red. A table gives the largest RSS value in each
+1140 ± 110 Hz, are shaded red. A Linear/dB toggle switches the chart to
+20 log10 of each value relative to the largest RSS value, drawn down to
+−80 dB. A table gives the largest RSS value in each
 band and its size relative to the spectrum peak. These band values are
 published, not read from a scanner. Check them against the gradient `.asc` file
 of the scanner you use.
