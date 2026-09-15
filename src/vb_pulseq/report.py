@@ -18,6 +18,7 @@ import numpy as np
 import pypulseq as pp
 
 from vb_pulseq import rf_profiles, spin_echo
+from vb_pulseq.column import ColumnAxis, column_cross_section
 
 GAMMA = 42.576e6  # Hz/T
 MAX_BLOCK_ROWS = 500
@@ -428,11 +429,109 @@ def _pulse_chart_html(index: int, item: dict) -> str:
     )
 
 
+def _column_axis_json(a: ColumnAxis) -> dict:
+    return {
+        "axis": a.axis,
+        "blocks": list(a.blocks),
+        "x_mm": [round(float(v) * 1e3, 4) for v in a.x_m],
+        "profile": [round(float(v), 4) for v in a.profile],
+        "fwhm_mm": round(a.fwhm_m * 1e3, 4),
+        "edge_width_mm": round(a.edge_width_m * 1e3, 4),
+    }
+
+
+def column_data(seq: pp.Sequence) -> dict:
+    """Column cross-section (`column.column_cross_section`) as JSON-ready data, in mm."""
+    cs = column_cross_section(seq)
+    if cs.reason is not None:
+        return {
+            "reason": cs.reason,
+            "nominal_mm": round(cs.nominal_m * 1e3, 4) if cs.nominal_m is not None else None,
+            "excitation": None,
+            "refocusing": None,
+            "half_width_mm": None,
+            "signal_fraction": None,
+            "center_signal": None,
+        }
+    return {
+        "reason": None,
+        "nominal_mm": round(cs.nominal_m * 1e3, 4),
+        "excitation": _column_axis_json(cs.excitation),
+        "refocusing": _column_axis_json(cs.refocusing),
+        "half_width_mm": round(cs.half_width_m * 1e3, 4),
+        "signal_fraction": round(cs.signal_fraction, 4),
+        "center_signal": round(cs.center_signal, 4),
+    }
+
+
+def _column_table_rows(column: dict) -> list[list]:
+    nominal_mm = column["nominal_mm"]
+    rows = []
+    for key, use in (("excitation", "excitation"), ("refocusing", "refocusing")):
+        a = column[key]
+        rows.append(
+            [
+                f"G{a['axis']}",
+                use,
+                _blocks_cell(a["blocks"]),
+                f"{nominal_mm:g}",
+                f"{a['fwhm_mm']:.2f}",
+                f"{a['edge_width_mm']:.2f}",
+            ]
+        )
+    return rows
+
+
+def _column_html(column: dict) -> str:
+    """The body of the "Column cross-section" card: the tables, the map and its
+    explanation, or a note that there is no cross-section."""
+    if column["reason"] is not None:
+        return f'<p class="muted">No column cross-section: {html.escape(column["reason"])}.</p>'
+
+    table = _table(
+        ["Axis", "Pulse", "Blocks", "W (mm)", "FWHM (mm)", "Edge 10–90% (mm)"],
+        _column_table_rows(column),
+    )
+    half_width_mm = column["half_width_mm"]
+    summary = _table(
+        ["Quantity", "Value"],
+        [
+            ["Signal fraction inside W × W", f"{column['signal_fraction']:.3f}"],
+            ["Signal at the center", f"{column['center_signal']:.3f}"],
+            ["Simulated area (mm)", f"±{half_width_mm:g} × ±{half_width_mm:g}"],
+        ],
+    )
+    exc, ref = column["excitation"], column["refocusing"]
+    aria = (
+        f"Column cross-section map: excitation |Mxy| along G{exc['axis']} "
+        f"(FWHM {exc['fwhm_mm']:.2f} mm) times refocusing |β|² along G{ref['axis']} "
+        f"(FWHM {ref['fwhm_mm']:.2f} mm); signal fraction {column['signal_fraction']:.3f} "
+        "inside W × W."
+    )
+    chart = (
+        '<div class="chart" id="column-chart">'
+        '<canvas id="column-canvas"></canvas>'
+        f'<svg id="column-axes" tabindex="0" role="img" aria-label="{html.escape(aria)}"></svg>'
+        '<div class="tip" id="column-tip" hidden></div>'
+        "</div>"
+    )
+    note = (
+        '<p class="muted">The map is the product of the excitation |Mxy| profile and the '
+        "refocusing |β|² profile from the RF pulse profiles card. The dashed square is "
+        "W × W, from the SliceThickness definition. The signal fraction is the signal "
+        "inside the square divided by the signal in the simulated area. The horizontal "
+        "axis is the refocusing pulse's select axis; the vertical axis is the excitation "
+        "pulse's select axis.</p>"
+    )
+    return table + summary + chart + note
+
+
 def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
     """The report HTML, and the timing errors it lists."""
     errors = timing_errors(seq)
     data = sequence_data(seq)
     data["pulses"] = pulse_profile_data(seq)
+    data["column"] = column_data(seq)
     blocks = data["blocks"]
     block_note = (
         f'<p class="muted">First {MAX_BLOCK_ROWS} of {len(blocks)} blocks.</p>'
@@ -457,6 +556,7 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
     pulse_charts = "".join(
         _pulse_chart_html(i, p) for i, p in enumerate(data["pulses"]) if p["lanes"]
     )
+    column_html = _column_html(data["column"])
     subtitle = (
         f"Duration {data['duration_ms']:g} ms · {len(blocks)} blocks · "
         f"pypulseq {version('pypulseq')}"
@@ -471,6 +571,7 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
         .replace("__DEFINITIONS__", definitions)
         .replace("__PULSE_TABLE__", pulse_table)
         .replace("__PULSE_CHARTS__", pulse_charts)
+        .replace("__COLUMN__", column_html)
         .replace("__BLOCK_NOTE__", block_note)
         .replace("__BLOCKS__", block_table)
         .replace("__JS__", _SCRIPT)
@@ -514,6 +615,7 @@ _TEMPLATE = """<!doctype html>
   --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11, 11, 11, 0.10);
   --good: #006300; --critical: #d03b3b;
   --rf: #2a78d6; --adc: #eb6834; --gx: #1baf7a; --gy: #eda100; --gz: #e87ba4;
+  --col-seq-0: #86b6ef; --col-seq-1: #5598e7; --col-seq-2: #2a78d6; --col-seq-3: #1c5cab;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -522,6 +624,7 @@ _TEMPLATE = """<!doctype html>
     --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10);
     --good: #0ca30c; --critical: #d03b3b;
     --rf: #3987e5; --adc: #d95926; --gx: #199e70; --gy: #c98500; --gz: #d55181;
+    --col-seq-0: #1c5cab; --col-seq-1: #2a78d6; --col-seq-2: #5598e7; --col-seq-3: #86b6ef;
   }
 }
 :root[data-theme="dark"] {
@@ -530,6 +633,7 @@ _TEMPLATE = """<!doctype html>
   --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10);
   --good: #0ca30c; --critical: #d03b3b;
   --rf: #3987e5; --adc: #d95926; --gx: #199e70; --gy: #c98500; --gz: #d55181;
+  --col-seq-0: #1c5cab; --col-seq-1: #2a78d6; --col-seq-2: #5598e7; --col-seq-3: #86b6ef;
 }
 body { margin: 0; background: var(--page); color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -573,6 +677,11 @@ button[aria-pressed="true"] { background: var(--ink); color: var(--surface); bor
 #pulse-profiles .pulse-block { margin-top: 20px; }
 #pulse-profiles h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--ink-2); }
 details summary { cursor: pointer; font-weight: 600; }
+#column-cross-section table { margin-bottom: 16px; }
+#column-chart { aspect-ratio: 570 / 580; max-width: 620px; width: 100%; margin: 12px auto 0; }
+#column-canvas { position: absolute; }
+#column-axes { position: absolute; inset: 0; width: 100%; height: 100%; }
+.chart .nominal { fill: none; stroke: var(--axis); stroke-width: 1.5; stroke-dasharray: 5,4; }
 </style>
 </head>
 <body>
@@ -611,6 +720,11 @@ echo. The phase is Mxy after the gradient area from the RF end to the end of the
 block. It is drawn where |Mxy| is at least 10% of its maximum. The shaded band in each
 chart is the nominal thickness W, centered on 0.</p>
 __PULSE_CHARTS__
+</section>
+
+<section class="card" id="column-cross-section">
+<h2>Column cross-section</h2>
+__COLUMN__
 </section>
 
 <section class="card">
@@ -860,6 +974,217 @@ _SCRIPT = """
       band: pulse.nominal_mm === null ? null : [-pulse.nominal_mm / 2, pulse.nominal_mm / 2],
     });
   });
+
+  // The column cross-section map: a canvas raster (the product of the two profiles) with
+  // an SVG overlay for axes, the nominal-square outline, the legend and the hover layer.
+  function columnChart() {
+    const col = DATA.column;
+    const canvas = document.getElementById("column-canvas");
+    if (!canvas || col.reason !== null) return;
+
+    const svg = document.getElementById("column-axes");
+    const chart = document.getElementById("column-chart");
+    const tip = document.getElementById("column-tip");
+    const exc = col.excitation, ref = col.refocusing;
+    const n = exc.x_mm.length;
+
+    const CW = 570, CH = 580, CLEFT = 70, CRIGHT = 20, CTOP = 16, CAXIS_H = 34;
+    const CPLOT = CW - CLEFT - CRIGHT;
+    svg.setAttribute("viewBox", `0 0 ${CW} ${CH}`);
+
+    canvas.width = n;
+    canvas.height = n;
+    canvas.style.left = `${(CLEFT / CW * 100).toFixed(4)}%`;
+    canvas.style.top = `${(CTOP / CH * 100).toFixed(4)}%`;
+    canvas.style.width = `${(CPLOT / CW * 100).toFixed(4)}%`;
+    canvas.style.height = `${(CPLOT / CH * 100).toFixed(4)}%`;
+
+    const refLo = ref.x_mm[0], refHi = ref.x_mm[n - 1];
+    const excLo = exc.x_mm[0], excHi = exc.x_mm[n - 1];
+    const x = v => CLEFT + (v - refLo) / (refHi - refLo) * CPLOT;
+    const y = v => CTOP + (excHi - v) / (excHi - excLo) * CPLOT;
+
+    // The raw product matrix, theme-independent. Row 0 is the top of the image, which is
+    // the highest excitation position (the vertical axis runs bottom-to-top in value).
+    const raw = new Float64Array(n * n);
+    for (let r = 0; r < n; r++) {
+      const j = n - 1 - r;
+      for (let i = 0; i < n; i++) raw[r * n + i] = ref.profile[i] * exc.profile[j];
+    }
+
+    function hexToRgb(hex) {
+      const h = hex.trim().replace("#", "");
+      return [0, 2, 4].map(k => parseInt(h.slice(k, k + 2), 16));
+    }
+
+    function buildLut() {
+      const style = getComputedStyle(document.documentElement);
+      const stops = [0, 1, 2, 3].map(i => hexToRgb(style.getPropertyValue(`--col-seq-${i}`)));
+      const lut = new Array(256);
+      for (let k = 0; k < 256; k++) {
+        const t = k / 255 * (stops.length - 1);
+        const lo = Math.floor(t), hi = Math.min(lo + 1, stops.length - 1), f = t - lo;
+        lut[k] = [0, 1, 2].map(c => Math.round(stops[lo][c] + (stops[hi][c] - stops[lo][c]) * f));
+      }
+      return lut;
+    }
+
+    function themeKey() {
+      const attr = document.documentElement.getAttribute("data-theme");
+      if (attr === "light" || attr === "dark") return attr;
+      return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+
+    const imageCache = {};
+    function imageDataForTheme() {
+      const key = themeKey();
+      if (!imageCache[key]) {
+        const lut = buildLut();
+        const pixels = new Uint8ClampedArray(n * n * 4);
+        for (let p = 0; p < n * n; p++) {
+          const v = Math.max(0, Math.min(1, raw[p]));
+          const [r, g, b] = lut[Math.round(v * 255)];
+          pixels[p * 4] = r;
+          pixels[p * 4 + 1] = g;
+          pixels[p * 4 + 2] = b;
+          pixels[p * 4 + 3] = 255;
+        }
+        imageCache[key] = new ImageData(pixels, n, n);
+      }
+      return imageCache[key];
+    }
+
+    function drawCanvas() {
+      canvas.getContext("2d").putImageData(imageDataForTheme(), 0, 0);
+    }
+
+    let cross = null, cursorX = null, cursorY = null;
+
+    function nearestIndex(arr, v) {
+      const idx = Math.round((v - arr[0]) / (arr[arr.length - 1] - arr[0]) * (arr.length - 1));
+      return Math.max(0, Math.min(arr.length - 1, idx));
+    }
+
+    function setCursor(xmm, ymm) {
+      if (xmm === null) {
+        cursorX = cursorY = null;
+        cross.v.setAttribute("visibility", "hidden");
+        cross.h.setAttribute("visibility", "hidden");
+        tip.hidden = true;
+        return;
+      }
+      cursorX = Math.min(refHi, Math.max(refLo, xmm));
+      cursorY = Math.min(excHi, Math.max(excLo, ymm));
+      const i = nearestIndex(ref.x_mm, cursorX), j = nearestIndex(exc.x_mm, cursorY);
+      const signal = ref.profile[i] * exc.profile[j];
+
+      cross.v.setAttribute("x1", x(cursorX));
+      cross.v.setAttribute("x2", x(cursorX));
+      cross.v.setAttribute("visibility", "visible");
+      cross.h.setAttribute("y1", y(cursorY));
+      cross.h.setAttribute("y2", y(cursorY));
+      cross.h.setAttribute("visibility", "visible");
+
+      tip.replaceChildren();
+      for (const line of [
+        `G${ref.axis} = ${cursorX.toFixed(3)} mm`,
+        `G${exc.axis} = ${cursorY.toFixed(3)} mm`,
+        `Signal = ${signal.toFixed(3)}`,
+      ]) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.textContent = line;
+        tip.appendChild(row);
+      }
+      tip.hidden = false;
+      const r = svg.getBoundingClientRect(), wrap = chart.getBoundingClientRect();
+      const left = x(cursorX) * r.width / CW + (r.left - wrap.left);
+      const width = tip.offsetWidth;
+      tip.style.left = `${left + 12 + width > wrap.width ? left - 12 - width : left + 12}px`;
+    }
+
+    function renderAxes() {
+      svg.replaceChildren();
+      const refLabel = `G${ref.axis}`, excLabel = `G${exc.axis}`;
+
+      for (const t of niceTicks(refLo, refHi, 6)) {
+        el("line", {x1: x(t), x2: x(t), y1: CTOP, y2: CTOP + CPLOT, class: "grid"}, svg);
+        text({x: x(t), y: CTOP + CPLOT + 16, class: "tick", "text-anchor": "middle"}, String(t), svg);
+      }
+      for (const t of niceTicks(excLo, excHi, 6)) {
+        el("line", {x1: CLEFT, x2: CLEFT + CPLOT, y1: y(t), y2: y(t), class: "grid"}, svg);
+        text({x: CLEFT - 8, y: y(t) + 4, class: "tick", "text-anchor": "end"}, String(t), svg);
+      }
+      el("rect", {x: CLEFT, y: CTOP, width: CPLOT, height: CPLOT, fill: "none", class: "base"}, svg);
+      text({x: CLEFT + CPLOT / 2, y: CTOP + CPLOT + CAXIS_H - 2, class: "lbl",
+        "text-anchor": "middle"}, `Position along ${refLabel} (mm)`, svg);
+      const vLabel = el("text", {x: 14, y: CTOP + CPLOT / 2, class: "lbl", "text-anchor": "middle",
+        transform: `rotate(-90 14 ${CTOP + CPLOT / 2})`}, svg);
+      vLabel.textContent = `Position along ${excLabel} (mm)`;
+
+      const half = col.nominal_mm / 2;
+      const nx0 = x(-half), nx1 = x(half), ny0 = y(half), ny1 = y(-half);
+      el("rect", {x: Math.min(nx0, nx1), y: Math.min(ny0, ny1), width: Math.abs(nx1 - nx0),
+        height: Math.abs(ny1 - ny0), class: "nominal"}, svg);
+
+      const lx = CLEFT, ly = CTOP + CPLOT + CAXIS_H + 8, lw = CPLOT, lh = 10;
+      const grad = el("linearGradient",
+        {id: "column-legend-grad", x1: "0%", x2: "100%", y1: "0%", y2: "0%"},
+        el("defs", {}, svg));
+      [0, 1, 2, 3].forEach((i, k) => {
+        el("stop", {offset: `${k / 3 * 100}%`, style: `stop-color:var(--col-seq-${i})`}, grad);
+      });
+      el("rect", {x: lx, y: ly, width: lw, height: lh, fill: "url(#column-legend-grad)"}, svg);
+      el("rect", {x: lx, y: ly, width: lw, height: lh, fill: "none", class: "base"}, svg);
+      text({x: lx - 8, y: ly + lh / 2 + 4, class: "tick", "text-anchor": "end"}, "Signal", svg);
+      [0, 0.5, 1].forEach(v => {
+        const tx = lx + v * lw;
+        el("line", {x1: tx, x2: tx, y1: ly + lh, y2: ly + lh + 4, class: "base"}, svg);
+        text({x: tx, y: ly + lh + 15, class: "tick",
+          "text-anchor": v === 0 ? "start" : v === 1 ? "end" : "middle"}, String(v), svg);
+      });
+
+      cross = {
+        v: el("line", {y1: CTOP, y2: CTOP + CPLOT, class: "cross", visibility: "hidden"}, svg),
+        h: el("line", {x1: CLEFT, x2: CLEFT + CPLOT, class: "cross", visibility: "hidden"}, svg),
+      };
+      const hit = el("rect", {x: CLEFT, y: CTOP, width: CPLOT, height: CPLOT, fill: "transparent"}, svg);
+      hit.addEventListener("pointermove", ev => {
+        const r = svg.getBoundingClientRect();
+        const px = (ev.clientX - r.left) * CW / r.width;
+        const py = (ev.clientY - r.top) * CH / r.height;
+        setCursor(
+          refLo + (px - CLEFT) / CPLOT * (refHi - refLo),
+          excHi - (py - CTOP) / CPLOT * (excHi - excLo)
+        );
+      });
+      hit.addEventListener("pointerleave", () => setCursor(null, null));
+      setCursor(cursorX, cursorY);
+    }
+
+    svg.addEventListener("keydown", ev => {
+      const stepX = (refHi - refLo) / 100, stepY = (excHi - excLo) / 100;
+      const startX = cursorX === null ? (refLo + refHi) / 2 : cursorX;
+      const startY = cursorY === null ? (excLo + excHi) / 2 : cursorY;
+      if (ev.key === "ArrowRight") { setCursor(startX + stepX, startY); ev.preventDefault(); }
+      else if (ev.key === "ArrowLeft") { setCursor(startX - stepX, startY); ev.preventDefault(); }
+      else if (ev.key === "ArrowUp") { setCursor(startX, startY + stepY); ev.preventDefault(); }
+      else if (ev.key === "ArrowDown") { setCursor(startX, startY - stepY); ev.preventDefault(); }
+      else if (ev.key === "Escape") { setCursor(null, null); }
+    });
+    svg.addEventListener("blur", () => setCursor(null, null));
+
+    renderAxes();
+    drawCanvas();
+
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawCanvas);
+    new MutationObserver(drawCanvas).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+  }
+
+  columnChart();
 })();
 """
 

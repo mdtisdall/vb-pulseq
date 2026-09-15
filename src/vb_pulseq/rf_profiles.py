@@ -126,7 +126,11 @@ def _select_gradient(block) -> tuple[str | None, str | None]:
 
 
 def _spectrum_thickness(signal: np.ndarray, dt: float, gradient: float) -> float:
-    """Thickness (m) from the FWHM of the RF spectrum and the select gradient (Hz/m)."""
+    """Thickness (m) from the FWHM of the RF spectrum and the select gradient (Hz/m).
+
+    Used only for the simulation range. The spectrum matches the profile only at small
+    flip angles: for the vb-spin-echo 180° pulse this estimate is 39% too wide.
+    """
     n = SPECTRUM_PADDING * len(signal)
     spectrum = np.abs(np.fft.fftshift(np.fft.fft(signal, n)))
     freqs = np.fft.fftshift(np.fft.fftfreq(n, dt))
