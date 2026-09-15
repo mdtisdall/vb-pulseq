@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 from vb_pulseq import spin_echo as se
-from vb_pulseq.profile_metrics import fwhm
-from vb_pulseq.rf_sim import cayley_klein
+from vb_pulseq.profile_metrics import fwhm, phase_peak_to_peak
+from vb_pulseq.rf_profiles import rephaser_area
+from vb_pulseq.rf_sim import cayley_klein, magnetization, precess
 
 
 @pytest.fixture(scope="module", params=sorted(se.VARIANTS))
@@ -133,6 +134,20 @@ def test_column_cross_section_is_roughly_square(seq, params):
     width_y = fwhm(x, np.abs(b) ** 2)
     assert width_z == pytest.approx(params.slice_thickness, rel=0.1)
     assert width_y == pytest.approx(params.slice_thickness, rel=0.1)
+
+
+def test_slice_rephaser_leaves_little_residual_phase(seq, params):
+    # Excitation Mxy along z from a Bloch simulation of the pulse in the
+    # sequence, after the select gradient that follows the RF and the slice
+    # rephaser. A sigpy "ex" pulse without cancel_alpha_phs has a minimum-phase
+    # alpha, which leaves about 0.7 rad across the slice.
+    x = np.linspace(-2, 2, 401) * params.slice_thickness
+    ex = seq.get_block(1)
+    a, b = cayley_klein(ex.rf.signal, ex.rf.t[1] - ex.rf.t[0], ex.gz.amplitude, x)
+    mxy, _ = magnetization(a, b)
+    rephased = precess(mxy, rephaser_area(seq, 1, "z"), x)
+    residual = phase_peak_to_peak(x, rephased, params.slice_thickness)
+    assert residual < 0.2, f"{residual:.3f} rad"
 
 
 def test_crushers_are_on_the_refocusing_axis(seq, params):

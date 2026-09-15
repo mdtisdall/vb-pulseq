@@ -58,7 +58,7 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 
 | Item | Value |
 |---|---|
-| 90° excitation | SLR linear-phase excitation (sigpy `ex`), 6 ms, TBW 6, select gradient on the slice axis (z) |
+| 90° excitation | SLR linear-phase excitation (sigpy `ex`, alpha phase canceled), 6 ms, TBW 6, select gradient on the slice axis (z) |
 | 180° refocusing | SLR spin-echo refocusing (sigpy `se`), 6 ms, TBW 6, phase 90°, select gradient on the phase-encode axis (y) |
 | RF bandwidth | 1 kHz |
 | 10–90 % profile edges | about 1 mm (0.9 mm for the 90°, 1.0 mm for the 180°) |
