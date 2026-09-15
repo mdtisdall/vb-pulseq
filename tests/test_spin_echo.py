@@ -1,8 +1,10 @@
 from dataclasses import replace
 
 import numpy as np
+import pypulseq as pp
 import pytest
 
+from vb_pulseq import moments
 from vb_pulseq import spin_echo as se
 from vb_pulseq.column import column_cross_section
 from vb_pulseq.profile_metrics import phase_peak_to_peak
@@ -165,6 +167,71 @@ def test_crushers_are_on_the_refocusing_axis(seq, params):
     for crusher in (before, after):
         assert crusher.gx is None and crusher.gz is None and crusher.gy is not None
         assert crusher.gy.area == pytest.approx(3 / params.slice_thickness)  # 3 cycles
+
+
+@pytest.fixture(scope="module")
+def seq_from_file(seq, params, tmp_path_factory):
+    """The sequence written to a .seq file and read back: what the scanner runs."""
+    path = tmp_path_factory.mktemp("seq") / f"{se.variant_name(params)}.seq"
+    seq.write(str(path))
+    read = pp.Sequence(se.design_system())
+    read.read(str(path))
+    return read
+
+
+@pytest.fixture(scope="module")
+def adc_moments(seq_from_file, params):
+    result = moments.adc_moments(seq_from_file)
+    assert len(result) == params.num_repetitions
+    return result
+
+
+# The k-space centre column (0-based) that the raw data header is assumed to give for
+# an ADC of n samples. The .seq file has no field for it; the interpreter writes it.
+# TODO.md: confirm it in the twix header.
+def _header_centre_column(n: int) -> int:
+    return n // 2
+
+
+def test_readout_zero_is_on_the_header_centre_column(adc_moments):
+    for m in adc_moments:
+        n = m.sample_times_s.size
+        zero = moments.zero_crossing(m.pathways["echo"].at_samples[0])
+        assert zero == pytest.approx(_header_centre_column(n), abs=0.01)
+        assert se.echo_sample(n) == _header_centre_column(n)
+
+
+def test_adc_labels_do_not_flag_a_reversed_readout(seq_from_file):
+    # REV = 1 would tell the reconstruction that k runs from high to low.
+    assert _readout_block(seq_from_file).gx.amplitude > 0
+    labels = seq_from_file.evaluate_labels(evolution="adc")
+    assert not np.any(labels.get("REV", 0))
+
+
+def test_echo_is_refocused_on_the_column_axes_at_adc_start(adc_moments, params):
+    for m in adc_moments:
+        echo = m.pathways["echo"]
+        assert len(echo.inversions_s) == 1
+        y, z = echo.at_adc_start[1:] * params.slice_thickness  # cycles across the width
+        assert abs(y) < 0.01 and abs(z) < 0.01, (y, z)
+
+
+def test_crushers_dephase_the_other_pathways_at_adc_start(adc_moments, params, seq_from_file):
+    # Cycles across the column width on y. The 180° select gradient has at least the
+    # time-bandwidth product in cycles: its amplitude is TBW / (duration × width).
+    refocusing = next(b for b in _rf_blocks(seq_from_file) if b.rf.use == "refocusing")
+    select = refocusing.gy.area * params.slice_thickness
+    assert select >= params.time_bw_product
+    crusher = params.crusher_cycles
+    for m in adc_moments:
+        cycles = {name: p.at_adc_start * params.slice_thickness for name, p in m.pathways.items()}
+        assert set(cycles) == {"echo", "not refocused", "refocusing FID 1"}
+        # Not refocused: both crushers and the whole select gradient.
+        assert cycles["not refocused"][1] == pytest.approx(2 * crusher + select, abs=0.01)
+        # FID of the 180°: the select gradient after the pulse center, and one crusher.
+        assert cycles["refocusing FID 1"][1] == pytest.approx(crusher + select / 2, abs=0.01)
+        assert abs(cycles["not refocused"][2]) < 0.01
+        assert cycles["refocusing FID 1"][2] == pytest.approx(0, abs=0.01)
 
 
 def test_name_definition(seq, params):
