@@ -361,6 +361,9 @@ def test_report_has_gradient_spectrum_card(default_seq, tmp_path):
     assert "<td>540–640</td>" in card
     assert "<td>1030–1250</td>" in card
     assert 'id="spectrum-diagram"' in card
+    assert '<button type="button" data-scale="linear" aria-pressed="true">Linear</button>' in card
+    assert '<button type="button" data-scale="db" aria-pressed="false">dB</button>' in card
+    assert "drawn at −80 dB" in card
     assert page.index("Sequence diagram") < page.index('id="gradient-spectrum"')
 
 

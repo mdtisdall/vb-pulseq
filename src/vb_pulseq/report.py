@@ -528,6 +528,7 @@ def _column_html(column: dict) -> str:
 
 
 _SPECTRUM_UNIT = "mT/m/√Hz"
+_SPECTRUM_DB_FLOOR = -80  # the lowest value drawn on the spectrum's dB scale
 
 
 def _sig(v: float) -> float:
@@ -541,6 +542,7 @@ def spectrum_data(seq: pp.Sequence) -> dict:
     out = {
         "reason": s.reason,
         "max_frequency_hz": grad_spectrum.MAX_FREQUENCY_HZ,
+        "db_floor": _SPECTRUM_DB_FLOOR,
         "resonances": [
             {"frequency_hz": r.frequency_hz, "bandwidth_hz": r.bandwidth_hz} for r in s.resonances
         ],
@@ -612,6 +614,12 @@ def _spectrum_html(spectrum: dict) -> str:
         ],
     )
     bands = ", ".join(f"{b['low_hz']:g}–{b['high_hz']:g} Hz" for b in spectrum["bands"])
+    controls = (
+        '<div class="controls" role="group" aria-label="Spectrum scale">'
+        '<button type="button" data-scale="linear" aria-pressed="true">Linear</button>'
+        '<button type="button" data-scale="db" aria-pressed="false">dB</button>'
+        "</div>"
+    )
     chart = (
         '<div class="chart" id="spectrum-chart">'
         '<svg id="spectrum-diagram" tabindex="0" role="img" aria-label="'
@@ -631,9 +639,11 @@ def _spectrum_html(spectrum: dict) -> str:
         "A band's largest value can be at its edge, from the tail of lower-frequency content. The red "
         "bands are the acoustic resonances of the MAGNETOM Prisma gradient coil (AS82): "
         "590 ± 50 Hz and 1140 ± 110 Hz. These are published values, not read from a scanner; "
-        "check them against the gradient .asc file of the scanner you use.</p>"
+        "check them against the gradient .asc file of the scanner you use. On the dB scale, "
+        "each value is 20 log10 of its ratio to the largest RSS value, and values below "
+        f"{_fmt(_SPECTRUM_DB_FLOOR)} dB are drawn at {_fmt(_SPECTRUM_DB_FLOOR)} dB.</p>"
     )
-    return table + chart + note
+    return table + controls + chart + note
 
 
 def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
@@ -1055,6 +1065,11 @@ _SCRIPT = """
         cursor = null;
         render();
       },
+      // Replace the lanes with the same number of lanes, for example on another scale.
+      setLanes(newLanes) {
+        lanes = newLanes;
+        render();
+      },
     };
   }
 
@@ -1097,11 +1112,30 @@ _SCRIPT = """
   if (DATA.spectrum.reason === null) {
     const bands = DATA.spectrum.resonances.map(
       r => [r.frequency_hz - r.bandwidth_hz / 2, r.frequency_hz + r.bandwidth_hz / 2]);
-    laneChart({
-      svg: document.getElementById("spectrum-diagram"),
+    // The dB scale: 20 log10 of each value relative to the largest RSS value, with a floor.
+    const DB_FLOOR = DATA.spectrum.db_floor;
+    const linearLanes = DATA.spectrum.lanes;
+    const rssPoints = linearLanes[linearLanes.length - 1].segments[0];
+    const peak = Math.max(...rssPoints.map(([, v]) => v));
+    const toDb = v => (peak > 0 && v > 0
+      ? Math.max(DB_FLOOR, 20 * Math.log10(v / peak)) : DB_FLOOR);
+    const dbTicks = [DB_FLOOR, DB_FLOOR / 2, 0];
+    const dbLanes = linearLanes.map(lane => ({
+      ...lane,
+      unit: "dB",
+      segments: lane.segments.map(seg => seg.map(([f, v]) => [f, toDb(v)])),
+      domain: [DB_FLOOR, 0.05 * -DB_FLOOR],
+      ticks: dbTicks,
+      tick_labels: dbTicks.map(fmt),
+    }));
+
+    const svg = document.getElementById("spectrum-diagram");
+    const ariaLabel = svg.getAttribute("aria-label");
+    const spectrumChart = laneChart({
+      svg,
       chart: document.getElementById("spectrum-chart"),
       tip: document.getElementById("spectrum-tip"),
-      lanes: DATA.spectrum.lanes,
+      lanes: linearLanes,
       xDomain: [0, DATA.spectrum.max_frequency_hz],
       xLabel: "Frequency (Hz)",
       cursorText: f => {
@@ -1111,6 +1145,17 @@ _SCRIPT = """
       bands,
       bandStyle: "fill:var(--critical);fill-opacity:0.14",
     });
+
+    for (const button of document.querySelectorAll("[data-scale]")) {
+      button.addEventListener("click", () => {
+        for (const b of document.querySelectorAll("[data-scale]")) {
+          b.setAttribute("aria-pressed", String(b === button));
+        }
+        const db = button.dataset.scale === "db";
+        spectrumChart.setLanes(db ? dbLanes : linearLanes);
+        svg.setAttribute("aria-label", db ? `${ariaLabel}, in dB relative to the RSS peak` : ariaLabel);
+      });
+    }
   }
 
   // The column cross-section map: a canvas raster (the product of the two profiles) with
