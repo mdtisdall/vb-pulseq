@@ -3,7 +3,8 @@
 Each repetition: 90° excitation selective along the slice axis (z), slice
 rephaser and readout prephaser, crusher, 180° refocusing pulse selective along
 the phase-encode axis (y), matched crusher, then a readout gradient (x) with
-the ADC centered on the spin echo. Only the column where the two selected slabs
+the spin echo (k = 0) on ADC sample N/2 (0-based), where FFT-based
+reconstruction and ISMRMRD expect k = 0. Only the column where the two selected slabs
 cross forms the echo. The column runs along the readout axis, so the readout
 encodes a 1-D profile along it: 128 mm FOV at 0.5 mm (256 pixels), sampled with
 2x oversampling (512 ADC samples) so that the edges of the Siemens receive
@@ -119,6 +120,11 @@ def _ceil_to_raster(t: float, raster: float) -> float:
     return math.ceil(round(t / raster, 6)) * raster
 
 
+def echo_sample(num_samples: int) -> int:
+    """0-based ADC sample at k = 0: N/2, where FFT-based reconstruction and ISMRMRD expect it."""
+    return num_samples // 2
+
+
 def _slr_pulse(
     flip_angle: float,
     ptype: str,
@@ -172,15 +178,22 @@ def _column_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
 
 
 def _readout_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
-    """Readout gradient, its centered ADC, and the prephaser that goes before the 180°.
+    """Readout gradient, its ADC, and the prephaser that goes before the 180°.
+
+    The echo (k = 0) is on ADC sample N/2, at the flat-top center to within the
+    1 µs raster of the ADC delay.
 
     Raises ValueError when the readout gradient is above the system limit.
     """
     num_samples = params.readout_matrix * params.readout_oversampling
     dwell = _round_to_raster(1 / (params.bandwidth_per_pixel * num_samples), system.adc_raster_time)
     adc_time = num_samples * dwell
-    # A flat top on a 2 * gradient raster puts the ADC center on the raster.
-    flat_time = _ceil_to_raster(adc_time, 2 * system.grad_raster_time)
+    # pypulseq puts sample i at (i + 0.5) dwell after the ADC delay.
+    echo_offset = (echo_sample(num_samples) + 0.5) * dwell
+    # The ADC starts half a dwell before it would if centered on the flat top, and
+    # its delay is rounded to 1 µs, so the flat top is one dwell and 1 µs longer
+    # than the ADC. A flat top on a 2 * gradient raster puts its center on the raster.
+    flat_time = _ceil_to_raster(adc_time + dwell + 1e-6, 2 * system.grad_raster_time)
     # k-space covered while the ADC samples: readout_matrix / fov_readout.
     amplitude = params.readout_matrix / params.fov_readout / adc_time
     gx = pp.make_trapezoid(
@@ -189,16 +202,20 @@ def _readout_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
     adc = pp.make_adc(
         num_samples=num_samples,
         dwell=dwell,
-        delay=_round_to_raster(gx.rise_time + (flat_time - adc_time) / 2, 1e-6),
+        delay=_round_to_raster(gx.rise_time + flat_time / 2 - echo_offset, 1e-6),
         system=system,
     )
-    # Same sign as the readout: the 180° inverts it.
-    gx_pre = pp.make_trapezoid(channel="x", system=system, area=gx.area / 2)
+    # Same sign as the readout: the 180° inverts it. The area is the readout area
+    # up to the echo sample, so k = 0 is exactly on that sample.
+    echo_time = adc.delay + echo_offset
+    gx_pre = pp.make_trapezoid(
+        channel="x", system=system, area=gx.amplitude * (echo_time - gx.rise_time / 2)
+    )
     return gx, adc, gx_pre
 
 
 def _echo_halves(column: tuple, readout: tuple) -> tuple[float, float]:
-    """Shortest excitation-to-refocusing and refocusing-to-ADC-center times."""
+    """Shortest excitation-to-refocusing and refocusing-to-echo-sample times."""
     rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher = column
     _, adc, gx_pre = readout
     ex_center = rf_ex.delay + pp.calc_rf_center(rf_ex)[0]
@@ -213,7 +230,7 @@ def _echo_halves(column: tuple, readout: tuple) -> tuple[float, float]:
         (pp.calc_duration(rf_ref, gy_ref) - ref_center)
         + pp.calc_duration(crusher)
         + adc.delay
-        + adc.num_samples * adc.dwell / 2
+        + (echo_sample(adc.num_samples) + 0.5) * adc.dwell
     )
     return first, second
 
@@ -234,7 +251,7 @@ def build_sequence(
     readout = _readout_events(params, system)
     gx, adc, gx_pre = readout
 
-    # Echo timing: excitation center -> refocusing center -> ADC center,
+    # Echo timing: excitation center -> refocusing center -> echo sample,
     # each interval TE/2.
     shortest_te = _shortest_te(column, readout, system)
     if params.te < shortest_te - 1e-9:

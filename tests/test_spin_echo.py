@@ -63,26 +63,27 @@ def _num_samples(params):
     return params.readout_matrix * params.readout_oversampling
 
 
-def test_echo_is_centered_in_adc_at_te(seq, params):
+def test_spin_echo_is_on_sample_n_over_2_at_te(seq, params):
     _, _, t_ex, t_ref, t_adc = seq.calculate_kspace()
     t_adc = np.asarray(t_adc).reshape(params.num_repetitions, _num_samples(params))
+    assert se.echo_sample(_num_samples(params)) == 256
     for ex, ref, adc in zip(t_ex, t_ref, t_adc):
-        echo = (adc[0] + adc[-1]) / 2
+        echo = adc[se.echo_sample(_num_samples(params))]
         assert ref - ex == pytest.approx(params.te / 2, abs=1e-6)
-        assert echo - ref == pytest.approx(params.te / 2, abs=1e-6)
+        # The ADC delay is stored in whole µs, so the sample can be up to 0.5 µs
+        # from the RF spin echo.
+        assert echo - ref == pytest.approx(params.te / 2, abs=0.5e-6 + 1e-9)
 
 
 def test_readout_encodes_fov_at_resolution_with_oversampling(seq, params):
     k_adc = np.asarray(seq.calculate_kspace()[0])
     kx = k_adc[0].reshape(params.num_repetitions, _num_samples(params))
     dk = 1 / (params.readout_oversampling * params.fov_readout)  # 1/m, ADC FOV 256 mm
-    # The ADC delay is stored in whole µs, so the echo can be up to 0.5 µs from
-    # the ADC center when 512 dwells are not a whole number of µs.
-    max_offset = _readout_block(seq).gx.amplitude * 0.5e-6  # 1/m
+    center = se.echo_sample(_num_samples(params))
     for line in kx:
         assert np.diff(line) == pytest.approx(dk)
         assert line[-1] - line[0] + dk == pytest.approx(params.readout_matrix / params.fov_readout)
-        assert abs(line[0] + line[-1]) / 2 <= max_offset + 1e-6  # echo at the center
+        assert abs(line[center]) < 1e-3 * dk  # k = 0 on sample N/2
     assert np.abs(k_adc[1:]).max() < 1e-6  # no phase encoding; column refocused
 
 
@@ -106,7 +107,18 @@ def test_bandwidth_per_pixel(seq, params):
 def test_readout_prephaser_is_before_the_refocusing_pulse(seq):
     rephaser = seq.get_block(2)
     assert rephaser.rf is None and rephaser.gz is not None and rephaser.gx is not None
-    assert rephaser.gx.area == pytest.approx(_readout_block(seq).gx.area / 2)
+    # The readout area from the block start to sample N/2.
+    gx, adc = _readout_block(seq).gx, _readout_block(seq).adc
+    echo_time = adc.delay + (se.echo_sample(adc.num_samples) + 0.5) * adc.dwell
+    assert rephaser.gx.area == pytest.approx(gx.amplitude * (echo_time - gx.rise_time / 2))
+
+
+def test_adc_is_on_the_readout_flat_top(seq):
+    block = _readout_block(seq)
+    gx, adc = block.gx, block.adc
+    flat_start = gx.delay + gx.rise_time
+    assert adc.delay >= flat_start - 1e-9
+    assert adc.delay + adc.num_samples * adc.dwell <= flat_start + gx.flat_time + 1e-9
 
 
 def _rf_blocks(seq):

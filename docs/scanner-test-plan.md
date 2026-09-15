@@ -48,8 +48,8 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 | ADC bandwidth (1 / dwell) | 51.3 kHz | 133.3 kHz | 204.1 kHz |
 | ADC duration (512 samples) | 9.98 ms | 3.84 ms | 2.51 ms |
 | Readout gradient | 4.71 mT/m, ramp 0.10 ms | 12.23 mT/m, ramp 0.25 ms | 18.72 mT/m, ramp 0.38 ms |
-| Readout prephaser (before the 180°) | 20.0 mT/m, 1.59 ms | 19.9 mT/m, 1.66 ms | 20.0 mT/m, 1.76 ms |
-| Shortest TE, 5 mm / 3 mm | 18.62 / 19.68 ms | 17.94 / 19.12 ms | 18.14 / 19.32 ms |
+| Readout prephaser (before the 180°) | 19.8 mT/m, 1.60 ms | 20.0 mT/m, 1.66 ms | 20.0 mT/m, 1.76 ms |
+| Shortest TE, 5 mm / 3 mm | 18.64 / 19.70 ms | 17.94 / 19.12 ms | 18.14 / 19.32 ms |
 | Fat shift along the readout | 4.2 pixels (2.1 mm) | 1.6 pixels (0.8 mm) | 1.05 pixels (0.52 mm) |
 | Relative SNR | 1 | 0.62 | 0.50 |
 | Echo shift for each 10 µs of readout gradient delay | 0.5 samples | 1.3 samples | 2.0 samples |
@@ -65,7 +65,7 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 | Peak B1 | 90°: 6.1 µT; 180°: 22.8 µT |
 | ∫B1² dt per pulse | 90°: 33 µT²·ms; 180°: 264 µT²·ms |
 | Readout | Along the column (x): 128 mm FOV, 0.5 mm, 256 pixels; 2× oversampling, 512 ADC samples over 256 mm; no phase encoding |
-| Echo position | Centered in the ADC, midway between samples 256 and 257 (1-based) |
+| Echo position | On sample 257 of 512 (1-based; 0-based N/2 = 256, where FFT-based reconstruction expects k = 0) |
 | TE / TR | 20 ms / 500 ms |
 | Gradient limits | 20 mT/m and 50 T/m/s for every gradient |
 | Labels | NOPOS = NOROT = NOSCL = 0 (UI position, rotation and scaling applied) |
@@ -123,11 +123,11 @@ Pass when all three bandwidths run with the expected dwell times, or the shortes
 ### 4. Echo formation and timing
 
 1. In the uniform phantom, acquire at least 10 repetitions (averages or repeated measurements) with each bandwidth.
-2. Export the raw data. Echo magnitude should peak midway between samples 256 and 257 of 512.
+2. Export the raw data. Echo magnitude should peak at sample 257 of 512 (1-based).
 3. Record the echo position in samples. A shift that grows with bandwidth points to a readout gradient delay: each 10 µs of delay moves the echo about 0.5, 1.3 and 2.0 samples at 100, 260 and 400 Hz/pixel. Estimate the delay from the three shifts.
 4. Check the echo phase and amplitude from one repetition to the next.
 
-Pass when the echo is within one sample of the center at 100 Hz/pixel, the shifts are consistent with one gradient delay, and amplitude and phase are stable.
+Pass when the echo is within one sample of sample 257 at 100 Hz/pixel, the shifts are consistent with one gradient delay, and amplitude and phase are stable.
 
 ### 5. Receive filter and oversampling
 
