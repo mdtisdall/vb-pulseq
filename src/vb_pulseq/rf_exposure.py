@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 import pypulseq as pp
 
-from vb_pulseq.rf_profiles import GAMMA, _hold_samples
+from vb_pulseq.seq_utils import GAMMA, hold_samples, iter_blocks
 
 WINDOW_S = 10.0  # averaging window (s) for the highest B1+rms
 
@@ -48,19 +48,18 @@ def rf_exposure(seq: pp.Sequence, window_s: float = WINDOW_S) -> RfExposure:
     times, energies = [], []
     peak_b1, peak_block, num_pulses = 0.0, None, 0
 
-    t = 0.0
-    for block_id in seq.block_events:
-        rf = getattr(seq.get_block(block_id), "rf", None)
+    duration = 0.0
+    for block_id, t, block_duration, block in iter_blocks(seq):
+        rf = getattr(block, "rf", None)
         if rf is not None:
-            signal, dt = _hold_samples(rf, raster)
+            signal, dt = hold_samples(rf, raster)
             b1_ut = np.abs(signal) / GAMMA * 1e6
             times.append(t + rf.delay + np.arange(b1_ut.size) * dt)
             energies.append(b1_ut**2 * dt)
             num_pulses += 1
             if b1_ut.max() > peak_b1:
-                peak_b1, peak_block = float(b1_ut.max()), int(block_id)
-        t += seq.block_durations[block_id]
-    duration = t
+                peak_b1, peak_block = float(b1_ut.max()), block_id
+        duration = t + block_duration
 
     if num_pulses == 0 or duration <= 0:
         return RfExposure(duration, num_pulses, 0.0, None, 0.0, 0.0, window_s, 0.0)

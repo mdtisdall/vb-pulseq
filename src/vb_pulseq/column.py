@@ -13,6 +13,7 @@ import numpy as np
 import pypulseq as pp
 
 from vb_pulseq.rf_profiles import PulseProfile, pulse_profiles
+from vb_pulseq.seq_utils import slice_thickness
 
 NO_SLICE_THICKNESS = "no SliceThickness definition"
 NO_EXCITATION = "no excitation pulse with a profile"
@@ -78,8 +79,7 @@ def column_cross_section(seq: pp.Sequence) -> ColumnCrossSection:
     pulse with a profile on a different axis. `reason` is None on success; every
     field but `reason` and `nominal_m` is None otherwise.
     """
-    nominal = seq.definitions.get("SliceThickness")
-    nominal = None if nominal is None else float(nominal)
+    nominal = slice_thickness(seq)
     if nominal is None:
         return _empty(NO_SLICE_THICKNESS, None)
 

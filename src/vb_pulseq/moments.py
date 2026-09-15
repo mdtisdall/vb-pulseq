@@ -26,6 +26,8 @@ from itertools import pairwise
 import numpy as np
 import pypulseq as pp
 
+from vb_pulseq.seq_utils import iter_blocks, sample_time
+
 
 @dataclass(frozen=True)
 class Pathway:
@@ -83,9 +85,7 @@ def adc_moments(seq: pp.Sequence) -> list[AdcMoments]:
         return np.stack([cumulative_area(w[0], w[1], times) for w in waves])
 
     excitations, refocusings, adcs = [], [], []
-    t = 0.0
-    for block_id in seq.block_events:
-        block = seq.get_block(block_id)
+    for block_id, t, _, block in iter_blocks(seq):
         rf = getattr(block, "rf", None)
         if rf is not None:
             center = t + rf.delay + pp.calc_rf_center(rf)[0]
@@ -96,10 +96,18 @@ def adc_moments(seq: pp.Sequence) -> list[AdcMoments]:
                 refocusings.append(center)
         adc = getattr(block, "adc", None)
         if adc is not None:
-            adcs.append((int(block_id), t + adc.delay, adc))
-        t += seq.block_durations[block_id]
+            adcs.append((block_id, t, adc))
 
     def pathway(name, start, inversions, adc_start, sample_times) -> Pathway:
+        """Moment at `adc_start` and each of `sample_times`, for the pathway that starts
+        at `start` (t_0) and inverts at each of `inversions` (t_1 < ... < t_n).
+
+        With A(t) the cumulative gradient area (x, y, z) and n inversions:
+        m(t) = A(t) - A(t_n) - (A(t_n) - A(t_{n-1})) + (A(t_{n-1}) - A(t_{n-2})) - ...
+        i.e. the area after the last edge counts as it is, and the area of each earlier
+        interval is inverted once for each inversion after it. With no inversions
+        (n = 0) this is A(t) - A(t_0).
+        """
         edges = (start, *inversions)
         times = np.concatenate([[adc_start], sample_times])
         # The last interval counts as it is; each earlier one is inverted once more.
@@ -111,8 +119,9 @@ def adc_moments(seq: pp.Sequence) -> list[AdcMoments]:
         return Pathway(name, start, tuple(inversions), moment[:, 0], moment[:, 1:])
 
     result = []
-    for block_id, start, adc in adcs:
-        sample_times = start + (np.arange(adc.num_samples) + 0.5) * adc.dwell
+    for block_id, block_start, adc in adcs:
+        start = block_start + adc.delay
+        sample_times = block_start + sample_time(adc, np.arange(adc.num_samples))
         pathways = {}
         before = [c for c in excitations if c <= start]
         if before:
