@@ -380,3 +380,46 @@ def test_report_without_gradients_has_no_spectrum_chart(tmp_path):
     page = out.read_text()
     assert '<p class="muted">No gradient spectrum: no gradients.</p>' in page
     assert 'id="spectrum-diagram"' not in page
+
+
+def test_rf_exposure_data_for_spin_echo(default_seq, pulse_data):
+    data = report.rf_exposure_data(default_seq)
+    assert data["num_pulses"] == 2
+    assert data["duration_ms"] == pytest.approx(500)
+    ex, ref = pulse_data
+    assert data["peak_b1_ut"] == pytest.approx(ref["peak_b1_ut"], abs=1e-3)
+    assert data["peak_block"] == ref["blocks"][0]
+    assert data["energy_ut2_ms"] == pytest.approx(
+        ex["energy_ut2_ms"] + ref["energy_ut2_ms"], rel=1e-3
+    )
+    assert data["b1rms_ut"] == pytest.approx(math.sqrt(data["energy_ut2_ms"] / 500), rel=1e-3)
+    # 500 ms divides 10 s, so the highest 10 s window has the same B1+rms.
+    assert data["b1rms_window_ut"] == pytest.approx(data["b1rms_ut"], rel=1e-3)
+
+
+def test_report_has_rf_exposure_card(default_seq, tmp_path):
+    out = tmp_path / "se.report.html"
+    report.write_report(default_seq, out, title="vb-spin-echo")
+    page = out.read_text()
+
+    card = page[page.index('id="rf-exposure"') : page.index("<h2>Sequence diagram</h2>")]
+    assert "<h2>RF exposure</h2>" in card
+    for label in (
+        "RF pulses",
+        "Peak B1 (µT)",
+        "∫B1² dt over the sequence (µT²·ms)",
+        "Sequence duration (ms)",
+        "B1+rms, sequence repeated (µT)",
+        "B1+rms, highest 10 s window (µT)",
+    ):
+        assert f"<td>{label}</td>" in card
+    assert page.index("<h2>Timing check</h2>") < page.index('id="rf-exposure"')
+
+
+def test_rf_exposure_card_without_rf(tmp_path):
+    seq = pp.Sequence(spin_echo.prisma_system())
+    seq.add_block(pp.make_delay(0.1))
+
+    out = tmp_path / "no_rf.report.html"
+    report.write_report(seq, out, title="no rf")
+    assert '<p class="muted">No RF pulses.</p>' in out.read_text()
