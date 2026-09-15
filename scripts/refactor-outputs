@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The outputs that a refactor must not change, for one worktree. Run it in the
+# devShell:
+#
+#   nix develop --command scripts/refactor-outputs <worktree> <out_dir>
+#
+# Writes into <out_dir>, which it deletes first:
+#   seq/                 the six vb-spin-echo .seq files
+#   seq_shortest_tr/     5mm_bw260 at its shortest TR
+#   bandwidths.txt       the vb-spin-echo-bandwidths table
+#   report/              seq-report HTML for 5mm-bw260 and 3mm-bw100 (about 30 s each)
+#
+# Run it for a baseline worktree at the default branch and for the task
+# worktree, then compare the two directories with `diff -r`. They must be
+# identical. The "Wrote ..." lines are not kept, because they contain the path.
+set -euo pipefail
+
+if [ $# -ne 2 ]; then
+  echo "usage: $0 <worktree> <out_dir>" >&2
+  exit 2
+fi
+
+wt="$(cd "$1" && pwd)"
+rm -rf "$2"
+mkdir -p "$2"
+out="$(cd "$2" && pwd)"
+mkdir -p "$out/seq" "$out/seq_shortest_tr" "$out/report"
+
+cd "$wt"
+echo "# $(git rev-parse --short HEAD) in $wt"
+
+uv run vb-spin-echo "$out/seq" >/dev/null
+uv run vb-spin-echo-bandwidths >"$out/bandwidths.txt"
+uv run python - "$out/seq_shortest_tr/5mm_bw260.seq" <<'EOF'
+import sys
+from dataclasses import replace
+
+from vb_pulseq import spin_echo as se
+
+params = se.VARIANTS["5mm_bw260"]
+se.build_sequence(replace(params, tr=se.shortest_tr(params))).write(sys.argv[1])
+EOF
+for name in vb-spin-echo-5mm-bw260 vb-spin-echo-3mm-bw100; do
+  uv run seq-report "$name" "$out/report/$name.html" >/dev/null
+done
+
+find "$out" -type f | sort | sed "s|^$out/||"

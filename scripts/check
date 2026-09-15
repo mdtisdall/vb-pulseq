@@ -23,5 +23,5 @@ fi
 
 echo
 echo "# shellcheck"
-shellcheck --severity=warning scripts/check .claude/hooks/block-main-writes.sh
+shellcheck --severity=warning scripts/check scripts/refactor-outputs .claude/hooks/block-main-writes.sh
 echo "ok    shellcheck"
