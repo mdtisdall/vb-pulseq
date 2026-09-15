@@ -20,3 +20,5 @@ timing check reports errors.
 
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.
+
+Planned work: [TODO.md](TODO.md).
