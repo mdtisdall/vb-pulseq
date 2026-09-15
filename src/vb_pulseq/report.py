@@ -21,8 +21,8 @@ import pypulseq as pp
 from vb_pulseq import grad_spectrum, pns, rf_profiles, spin_echo
 from vb_pulseq.column import ColumnAxis, column_cross_section
 from vb_pulseq.rf_exposure import rf_exposure
+from vb_pulseq.seq_utils import GAMMA, iter_blocks
 
-GAMMA = 42.576e6  # Hz/T
 MAX_BLOCK_ROWS = 500
 
 SEQUENCES: dict[str, Callable[[], pp.Sequence]] = {
@@ -102,10 +102,8 @@ def sequence_data(seq: pp.Sequence) -> dict:
     adc_windows: list = []
     blocks: list = []
 
-    t = 0.0
-    for block_id in seq.block_events:
-        block = seq.get_block(block_id)
-        duration = seq.block_durations[block_id]
+    end = 0.0
+    for block_id, t, duration, block in iter_blocks(seq):
         events = []
 
         rf = getattr(block, "rf", None)
@@ -145,15 +143,15 @@ def sequence_data(seq: pp.Sequence) -> dict:
 
         blocks.append(
             {
-                "block": int(block_id),
+                "block": block_id,
                 "start_ms": round(t * 1e3, 4),
                 "duration_ms": round(duration * 1e3, 4),
                 "events": ", ".join(events) or "delay",
             }
         )
-        t += duration
+        end = t + duration
 
-    duration_ms = round(t * 1e3, 4)
+    duration_ms = round(end * 1e3, 4)
 
     def joined(parts: list) -> list:
         # One zero-padded segment across the whole sequence.

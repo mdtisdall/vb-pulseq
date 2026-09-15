@@ -3,10 +3,10 @@ import math
 import pypulseq as pp
 import pytest
 
-from vb_pulseq import rf_exposure, rf_profiles, spin_echo
+from vb_pulseq import rf_exposure, seq_utils, spin_echo
 
 # B1 (µT) of a 1 ms 90° block pulse, and its ∫B1² dt (µT²·s).
-B1_UT = 0.25 / 1e-3 / rf_profiles.GAMMA * 1e6
+B1_UT = 0.25 / 1e-3 / seq_utils.GAMMA * 1e6
 PULSE_ENERGY = B1_UT**2 * 1e-3
 
 

@@ -14,11 +14,10 @@ import pypulseq as pp
 
 from vb_pulseq import profile_metrics as pm
 from vb_pulseq.rf_sim import cayley_klein, crushed_echo, magnetization, precess
+from vb_pulseq.seq_utils import GAMMA, TIME_TOLERANCE, hold_samples, slice_thickness
 
-GAMMA = 42.576e6  # Hz/T
 NUM_POSITIONS = 401
 SPECTRUM_PADDING = 64
-TIME_TOLERANCE = 1e-9  # s
 AXES = ("x", "y", "z")
 
 
@@ -48,26 +47,6 @@ def unique_pulses(seq: pp.Sequence) -> list[tuple[int, ...]]:
         if events[1] != 0:
             groups.setdefault(tuple(int(e) for e in events[1:5]), []).append(int(block_id))
     return [tuple(ids) for ids in groups.values()]
-
-
-def _hold_samples(rf, raster: float) -> tuple[np.ndarray, float]:
-    """RF samples (Hz, complex), each held for dt (s).
-
-    A shape with uniform samples that fill shape_dur is used as it is. Other shapes,
-    for example a block pulse with samples at its start and end, are interpolated
-    linearly at the centers of raster intervals.
-    """
-    t = np.asarray(rf.t, dtype=float)
-    signal = np.asarray(rf.signal, dtype=complex)
-    if len(t) > 1:
-        dt = t[1] - t[0]
-        uniform = np.allclose(np.diff(t), dt, rtol=1e-6, atol=TIME_TOLERANCE)
-        if uniform and abs(len(t) * dt - rf.shape_dur) <= TIME_TOLERANCE:
-            return signal, dt
-    n = max(1, round(rf.shape_dur / raster))
-    dt = rf.shape_dur / n
-    centers = (np.arange(n) + 0.5) * dt
-    return np.interp(centers, t, signal.real) + 1j * np.interp(centers, t, signal.imag), dt
 
 
 def _trap_area_after(g, t: float) -> float:
@@ -141,7 +120,7 @@ def _pulse_profile(seq: pp.Sequence, blocks: tuple[int, ...], nominal: float | N
     block = seq.get_block(blocks[0])
     rf = block.rf
     use = getattr(rf, "use", "")
-    signal, dt = _hold_samples(rf, seq.system.rf_raster_time)
+    signal, dt = hold_samples(rf, seq.system.rf_raster_time)
     b1_ut = np.abs(signal) / GAMMA * 1e6
     axis, reason = _select_gradient(block)
     common = {
@@ -203,6 +182,5 @@ def _pulse_profile(seq: pp.Sequence, blocks: tuple[int, ...], nominal: float | N
 
 def pulse_profiles(seq: pp.Sequence) -> list[PulseProfile]:
     """One PulseProfile for each unique pulse, in the order of its first block."""
-    nominal = seq.definitions.get("SliceThickness")
-    nominal = None if nominal is None else float(nominal)
+    nominal = slice_thickness(seq)
     return [_pulse_profile(seq, blocks, nominal) for blocks in unique_pulses(seq)]
