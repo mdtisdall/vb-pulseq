@@ -1,4 +1,4 @@
-"""HTML review report for a Pulseq sequence: diagram and timing check.
+"""HTML review report for a Pulseq sequence: diagram, timing check and RF pulse profiles.
 
 `seq-report NAME [OUTPUT]` builds a sequence from this package, runs the
 pypulseq timing check, and writes one self-contained HTML file. The diagram
@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pypulseq as pp
 
-from vb_pulseq import spin_echo
+from vb_pulseq import rf_profiles, spin_echo
 
 GAMMA = 42.576e6  # Hz/T
 MAX_BLOCK_ROWS = 500
@@ -260,10 +260,179 @@ def _table(headers: list[str], rows: list[list]) -> str:
     return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+# Fixed lane display specs for RF pulse profiles: title, unit, domain, ticks, tick_labels.
+_PULSE_LANES = {
+    "mxy_abs": ("|Mxy|", "", [0.0, 1.1], [0.0, 0.5, 1.0], ["0", "0.5", "1"]),
+    "mz": ("Mz", "", [-1.1, 1.1], [-1.0, 0.0, 1.0], ["−1", "0", "1"]),
+    "phase": (
+        "Phase after rephaser",
+        "rad",
+        [-1.1 * math.pi, 1.1 * math.pi],
+        [-math.pi, 0.0, math.pi],
+        ["−π", "0", "π"],
+    ),
+    "beta_sq": ("|β|²", "", [0.0, 1.1], [0.0, 0.5, 1.0], ["0", "0.5", "1"]),
+}
+_PULSE_LANE_ORDER = {
+    "excitation": ("mxy_abs", "mz", "phase"),
+    "refocusing": ("beta_sq",),
+}
+_DEFAULT_PULSE_LANE_ORDER = ("mxy_abs", "mz")
+_AXIS_COLOR = {"x": "gx", "y": "gy", "z": "gz"}
+_PHASE_MIN_FRACTION = 0.1  # the phase is drawn where |Mxy| is at least this of its maximum
+
+_PULSE_TABLE_HEADERS = [
+    "Blocks",
+    "Use",
+    "Axis",
+    "Flip (°)",
+    "Peak B1 (µT)",
+    "RF energy (µT²·ms)",
+    "W (mm)",
+    "FWHM (mm)",
+    "Edge 10–90% (mm)",
+    "Passband ripple",
+    "Stopband level",
+    "Residual phase (rad)",
+    "Notes",
+]
+
+
+def _pulse_lane(lane_id: str, x_mm: np.ndarray, values: np.ndarray, color: str, keep=None) -> dict:
+    """One profile lane. With `keep` (a boolean array), only the kept points are drawn,
+    as continuous segments."""
+    title, unit, domain, ticks, tick_labels = _PULSE_LANES[lane_id]
+    points = [[round(float(xv), 4), round(float(v), 4)] for xv, v in zip(x_mm, values)]
+    if keep is None:
+        segments = [points]
+    else:
+        segments, current = [], []
+        for point, kept in zip(points, keep):
+            if kept:
+                current.append(point)
+            elif current:
+                segments.append(current)
+                current = []
+        if current:
+            segments.append(current)
+    return {
+        "id": lane_id,
+        "title": title,
+        "unit": unit,
+        "color": color,
+        "kind": "line",
+        "segments": segments,
+        "domain": domain,
+        "ticks": ticks,
+        "tick_labels": tick_labels,
+        "empty": False,
+        "fill": None,
+    }
+
+
+def pulse_profile_data(seq: pp.Sequence) -> list[dict]:
+    """Table numbers and chart lanes for each unique RF pulse (`rf_profiles.pulse_profiles`),
+    in that order. `x` is given in mm; other values keep their `rf_profiles` units."""
+    out = []
+    for p in rf_profiles.pulse_profiles(seq):
+        lanes: list[dict] = []
+        metrics: dict = {}
+        if p.reason is None:
+            color = _AXIS_COLOR[p.axis]
+            x_mm = p.x_m * 1e3
+            order = _PULSE_LANE_ORDER.get(p.use, _DEFAULT_PULSE_LANE_ORDER)
+            keep = None
+            if "mxy_abs" in p.profiles:
+                mxy = p.profiles["mxy_abs"]
+                keep = mxy >= _PHASE_MIN_FRACTION * mxy.max()
+            lanes = [
+                _pulse_lane(
+                    lane_id, x_mm, p.profiles[lane_id], color, keep if lane_id == "phase" else None
+                )
+                for lane_id in order
+            ]
+            metrics = {
+                "fwhm_mm": round(p.metrics["fwhm_m"] * 1e3, 4),
+                "edge_width_mm": round(p.metrics["edge_width_m"] * 1e3, 4),
+            }
+            for key in ("passband_ripple", "stopband_level", "residual_phase_rad"):
+                if key in p.metrics:
+                    metrics[key] = round(p.metrics[key], 4)
+        out.append(
+            {
+                "blocks": list(p.blocks),
+                "use": p.use,
+                "axis": p.axis,
+                "reason": p.reason,
+                "notes": list(p.notes),
+                "flip_deg": round(p.flip_deg, 4),
+                "peak_b1_ut": round(p.peak_b1_ut, 4),
+                "energy_ut2_ms": round(p.energy_ut2_ms, 4),
+                "nominal_mm": round(p.nominal_m * 1e3, 4) if p.nominal_m is not None else None,
+                "lanes": lanes,
+                "metrics": metrics,
+            }
+        )
+    return out
+
+
+def _blocks_cell(blocks: list[int]) -> str:
+    shown = ", ".join(str(b) for b in blocks[:4])
+    if len(blocks) > 4:
+        shown += f" … ({len(blocks)} blocks)"
+    return shown
+
+
+def _pulse_table_rows(pulses: list[dict]) -> list[list]:
+    rows = []
+    for p in pulses:
+        m = p["metrics"]
+        notes = "; ".join(s for s in [p["reason"], *p["notes"]] if s)
+        rows.append(
+            [
+                _blocks_cell(p["blocks"]),
+                p["use"] or "—",
+                f"G{p['axis']}" if p["axis"] else "—",
+                f"{p['flip_deg']:.1f}",
+                _fmt(p["peak_b1_ut"]),
+                _fmt(p["energy_ut2_ms"]),
+                f"{p['nominal_mm']:g}" if p["nominal_mm"] is not None else "—",
+                f"{m['fwhm_mm']:.2f}" if "fwhm_mm" in m else "—",
+                f"{m['edge_width_mm']:.2f}" if "edge_width_mm" in m else "—",
+                _fmt(m["passband_ripple"]) if "passband_ripple" in m else "—",
+                _fmt(m["stopband_level"]) if "stopband_level" in m else "—",
+                f"{m['residual_phase_rad']:.3f}" if "residual_phase_rad" in m else "—",
+                notes,
+            ]
+        )
+    return rows
+
+
+def _pulse_chart_html(index: int, item: dict) -> str:
+    """The heading and chart container for one pulse. Call only when it has lanes."""
+    lane_titles = ", ".join(lane["title"] for lane in item["lanes"])
+    axis_label = f"G{item['axis']}" if item["axis"] else ""
+    heading = f"Pulse {index + 1}: {item['use']}, {axis_label}"
+    aria = (
+        f"Pulse {index + 1} ({item['use']}) profile: {lane_titles} "
+        f"against position along {axis_label}"
+    )
+    return (
+        '<div class="pulse-block">'
+        f"<h3>{html.escape(heading)}</h3>"
+        f'<div class="chart" id="pulse-chart-{index}">'
+        f'<svg id="pulse-diagram-{index}" tabindex="0" role="img" '
+        f'aria-label="{html.escape(aria)}"></svg>'
+        f'<div class="tip" id="pulse-tip-{index}" hidden></div>'
+        "</div></div>"
+    )
+
+
 def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
     """The report HTML, and the timing errors it lists."""
     errors = timing_errors(seq)
     data = sequence_data(seq)
+    data["pulses"] = pulse_profile_data(seq)
     blocks = data["blocks"]
     block_note = (
         f'<p class="muted">First {MAX_BLOCK_ROWS} of {len(blocks)} blocks.</p>'
@@ -284,6 +453,10 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
             for k, v in seq.definitions.items()
         ],
     )
+    pulse_table = _table(_PULSE_TABLE_HEADERS, _pulse_table_rows(data["pulses"]))
+    pulse_charts = "".join(
+        _pulse_chart_html(i, p) for i, p in enumerate(data["pulses"]) if p["lanes"]
+    )
     subtitle = (
         f"Duration {data['duration_ms']:g} ms · {len(blocks)} blocks · "
         f"pypulseq {version('pypulseq')}"
@@ -296,6 +469,8 @@ def render_report(seq: pp.Sequence, title: str) -> tuple[str, list[dict]]:
         .replace("__FIRST_ADC_MS__", f"{data['first_adc_window_ms']:.3g}")
         .replace("__FULL_MS__", f"{data['duration_ms']:g}")
         .replace("__DEFINITIONS__", definitions)
+        .replace("__PULSE_TABLE__", pulse_table)
+        .replace("__PULSE_CHARTS__", pulse_charts)
         .replace("__BLOCK_NOTE__", block_note)
         .replace("__BLOCKS__", block_table)
         .replace("__JS__", _SCRIPT)
@@ -395,6 +570,8 @@ button[aria-pressed="true"] { background: var(--ink); color: var(--surface); bor
 .tip .key { display: inline-block; width: 10px; height: 2px; margin-right: 6px;
   vertical-align: middle; }
 .muted { color: var(--muted); }
+#pulse-profiles .pulse-block { margin-top: 20px; }
+#pulse-profiles h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--ink-2); }
 details summary { cursor: pointer; font-weight: 600; }
 </style>
 </head>
@@ -421,6 +598,19 @@ __TIMING__
 </div>
 <p class="muted">Hover the diagram, or focus it and use the arrow keys, to read values.
 RF phase is drawn where |B1| is above 1% of that pulse's peak.</p>
+</section>
+
+<section class="card" id="pulse-profiles">
+<h2>RF pulse profiles</h2>
+__PULSE_TABLE__
+<p class="muted">The profiles come from a Bloch (Cayley-Klein) simulation of each unique RF
+pulse with its select gradient, at 401 positions over ±2 W, where W is the SliceThickness
+definition. They are relative to the slice center; RF frequency and phase offsets are not
+simulated. |Mxy| and Mz are for M0 = 1; |β|² is the refocusing profile of a crushed spin
+echo. The phase is Mxy after the gradient area from the RF end to the end of the next
+block. It is drawn where |Mxy| is at least 10% of its maximum. The shaded band in each
+chart is the nominal thickness W, centered on 0.</p>
+__PULSE_CHARTS__
 </section>
 
 <section class="card">
@@ -450,17 +640,6 @@ _SCRIPT = """
   const NS = "http://www.w3.org/2000/svg";
   const W = 960, LEFT = 128, RIGHT = 20, TOP = 10, LANE_H = 64, LANE_GAP = 18, AXIS_H = 38;
   const PLOT_W = W - LEFT - RIGHT;
-  const lanes = DATA.lanes;
-  const H = TOP + lanes.length * (LANE_H + LANE_GAP) - LANE_GAP + AXIS_H;
-  const PLOT_BOTTOM = H - AXIS_H;
-  const svg = document.getElementById("diagram");
-  const chart = document.getElementById("chart");
-  const tip = document.getElementById("tip");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-
-  let view = [0, DATA.first_adc_window_ms];
-  let cursor = null;
-  let cross = null;
 
   const el = (name, attrs, parent) => {
     const node = document.createElementNS(NS, name);
@@ -469,7 +648,6 @@ _SCRIPT = """
     return node;
   };
   const text = (attrs, content, parent) => { el("text", attrs, parent).textContent = content; };
-  const x = t => LEFT + (t - view[0]) / (view[1] - view[0]) * PLOT_W;
   const fmt = v => {
     if (v === null || v === undefined) return "\\u2014";
     if (typeof v === "string") return v;
@@ -505,126 +683,183 @@ _SCRIPT = """
     return lane.fill;
   }
 
-  function render() {
-    svg.replaceChildren();
-    const clip = el("clipPath", {id: "plot-clip"}, el("defs", {}, svg));
-    el("rect", {x: LEFT, y: 0, width: PLOT_W, height: H}, clip);
+  // One lane chart: the grid, the x axis, the lanes, the crosshair and tooltip, and
+  // arrow-key/Escape navigation. `svg`, `chart` and `tip` are existing DOM elements;
+  // `svg` needs a unique id (used to make its clip path id unique on a page with
+  // several charts). Returns {setView} to change the x-axis window later.
+  function laneChart({svg, chart, tip, lanes, xDomain, xLabel, cursorText, band}) {
+    const H = TOP + lanes.length * (LANE_H + LANE_GAP) - LANE_GAP + AXIS_H;
+    const PLOT_BOTTOM = H - AXIS_H;
+    const clipId = `${svg.id}-clip`;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
-    for (const t of niceTicks(view[0], view[1], 8)) {
-      el("line", {x1: x(t), x2: x(t), y1: TOP, y2: PLOT_BOTTOM, class: "grid"}, svg);
-      text({x: x(t), y: PLOT_BOTTOM + 16, class: "tick", "text-anchor": "middle"}, String(t), svg);
-    }
-    text({x: LEFT + PLOT_W / 2, y: H - 4, class: "lbl", "text-anchor": "middle"}, "Time (ms)", svg);
+    let view = xDomain;
+    let cursor = null;
+    let cross = null;
 
-    lanes.forEach((lane, i) => {
-      const top = TOP + i * (LANE_H + LANE_GAP);
-      const [lo, hi] = lane.domain;
-      const y = v => top + LANE_H - (v - lo) / (hi - lo) * LANE_H;
-      text({x: 0, y: top + LANE_H / 2 - 2, class: "lbl"}, lane.title, svg);
-      if (lane.unit) text({x: 0, y: top + LANE_H / 2 + 14, class: "tick"}, lane.unit, svg);
-      lane.ticks.forEach((v, k) => {
-        el("line", {x1: LEFT, x2: LEFT + PLOT_W, y1: y(v), y2: y(v),
-          class: v === 0 ? "base" : "grid"}, svg);
-        text({x: LEFT - 8, y: y(v) + 4, class: "tick", "text-anchor": "end"},
-          lane.tick_labels[k], svg);
+    const x = t => LEFT + (t - view[0]) / (view[1] - view[0]) * PLOT_W;
+
+    function render() {
+      svg.replaceChildren();
+      const clip = el("clipPath", {id: clipId}, el("defs", {}, svg));
+      el("rect", {x: LEFT, y: 0, width: PLOT_W, height: H}, clip);
+
+      for (const t of niceTicks(view[0], view[1], 8)) {
+        el("line", {x1: x(t), x2: x(t), y1: TOP, y2: PLOT_BOTTOM, class: "grid"}, svg);
+        text({x: x(t), y: PLOT_BOTTOM + 16, class: "tick", "text-anchor": "middle"}, String(t), svg);
+      }
+      text({x: LEFT + PLOT_W / 2, y: H - 4, class: "lbl", "text-anchor": "middle"}, xLabel, svg);
+
+      if (band) {
+        const bg = el("g", {"clip-path": `url(#${clipId})`}, svg);
+        const x0 = x(band[0]), x1 = x(band[1]);
+        el("rect", {x: Math.min(x0, x1), y: TOP, width: Math.abs(x1 - x0),
+          height: PLOT_BOTTOM - TOP, style: "fill:var(--ink);fill-opacity:0.05"}, bg);
+      }
+
+      lanes.forEach((lane, i) => {
+        const top = TOP + i * (LANE_H + LANE_GAP);
+        const [lo, hi] = lane.domain;
+        const y = v => top + LANE_H - (v - lo) / (hi - lo) * LANE_H;
+        text({x: 0, y: top + LANE_H / 2 - 2, class: "lbl"}, lane.title, svg);
+        if (lane.unit) text({x: 0, y: top + LANE_H / 2 + 14, class: "tick"}, lane.unit, svg);
+        lane.ticks.forEach((v, k) => {
+          el("line", {x1: LEFT, x2: LEFT + PLOT_W, y1: y(v), y2: y(v),
+            class: v === 0 ? "base" : "grid"}, svg);
+          text({x: LEFT - 8, y: y(v) + 4, class: "tick", "text-anchor": "end"},
+            lane.tick_labels[k], svg);
+        });
+        const g = el("g", {"clip-path": `url(#${clipId})`}, svg);
+        const stroke = `stroke:var(--${lane.color})`;
+        if (lane.kind === "gate") {
+          for (const [a, b] of lane.windows) {
+            el("rect", {x: x(a), y: y(1), width: Math.max(x(b) - x(a), 0), height: y(0) - y(1),
+              style: `fill:var(--${lane.color});fill-opacity:0.1`}, g);
+            el("path", {d: `M${x(a)},${y(0)}V${y(1)}H${x(b)}V${y(0)}`, class: "trace",
+              style: stroke}, g);
+          }
+        } else {
+          for (const seg of lane.segments) {
+            if (seg.length < 2) continue;
+            const d = "M" + seg.map(([t, v]) => `${x(t).toFixed(2)},${y(v).toFixed(2)}`).join("L");
+            el("path", {d, class: "trace", style: stroke}, g);
+          }
+        }
+        if (lane.empty) {
+          text({x: LEFT + PLOT_W / 2, y: top + LANE_H / 2 - 8, class: "tick",
+            "text-anchor": "middle"}, "no events", svg);
+        }
       });
-      const g = el("g", {"clip-path": "url(#plot-clip)"}, svg);
-      const stroke = `stroke:var(--${lane.color})`;
-      if (lane.kind === "gate") {
-        for (const [a, b] of lane.windows) {
-          el("rect", {x: x(a), y: y(1), width: Math.max(x(b) - x(a), 0), height: y(0) - y(1),
-            style: `fill:var(--${lane.color});fill-opacity:0.1`}, g);
-          el("path", {d: `M${x(a)},${y(0)}V${y(1)}H${x(b)}V${y(0)}`, class: "trace",
-            style: stroke}, g);
-        }
-      } else {
-        for (const seg of lane.segments) {
-          if (seg.length < 2) continue;
-          const d = "M" + seg.map(([t, v]) => `${x(t).toFixed(2)},${y(v).toFixed(2)}`).join("L");
-          el("path", {d, class: "trace", style: stroke}, g);
-        }
+
+      cross = el("line", {y1: TOP, y2: PLOT_BOTTOM, class: "cross", visibility: "hidden"}, svg);
+      const hit = el("rect", {x: LEFT, y: TOP, width: PLOT_W, height: PLOT_BOTTOM - TOP,
+        fill: "transparent"}, svg);
+      hit.addEventListener("pointermove", ev => {
+        const r = svg.getBoundingClientRect();
+        const px = (ev.clientX - r.left) * W / r.width;
+        setCursor(view[0] + (px - LEFT) / PLOT_W * (view[1] - view[0]));
+      });
+      hit.addEventListener("pointerleave", () => setCursor(null));
+      setCursor(cursor);
+    }
+
+    function setCursor(t) {
+      cursor = t === null ? null : Math.min(view[1], Math.max(view[0], t));
+      if (cursor === null) {
+        cross.setAttribute("visibility", "hidden");
+        tip.hidden = true;
+        return;
       }
-      if (lane.empty) {
-        text({x: LEFT + PLOT_W / 2, y: top + LANE_H / 2 - 8, class: "tick",
-          "text-anchor": "middle"}, "no events", svg);
+      const cx = x(cursor);
+      cross.setAttribute("x1", cx);
+      cross.setAttribute("x2", cx);
+      cross.setAttribute("visibility", "visible");
+
+      tip.replaceChildren();
+      const head = document.createElement("div");
+      head.className = "t";
+      head.textContent = cursorText(cursor);
+      tip.appendChild(head);
+      for (const lane of lanes) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const name = document.createElement("span");
+        const key = document.createElement("span");
+        key.className = "key";
+        key.style.background = `var(--${lane.color})`;
+        name.append(key, lane.title);
+        const value = document.createElement("span");
+        const v = valueAt(lane, cursor);
+        value.textContent = lane.unit && typeof v !== "string" && v !== null
+          ? `${fmt(v)} ${lane.unit}` : fmt(v);
+        row.append(name, value);
+        tip.appendChild(row);
+      }
+      tip.hidden = false;
+      const r = svg.getBoundingClientRect(), wrap = chart.getBoundingClientRect();
+      const left = cx * r.width / W + (r.left - wrap.left);
+      const width = tip.offsetWidth;
+      tip.style.left = `${left + 12 + width > wrap.width ? left - 12 - width : left + 12}px`;
+    }
+
+    svg.addEventListener("keydown", ev => {
+      const step = (view[1] - view[0]) / 100;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+        const start = cursor === null ? (view[0] + view[1]) / 2 : cursor;
+        setCursor(start + (ev.key === "ArrowRight" ? step : -step));
+        ev.preventDefault();
+      } else if (ev.key === "Escape") {
+        setCursor(null);
       }
     });
+    svg.addEventListener("blur", () => setCursor(null));
 
-    cross = el("line", {y1: TOP, y2: PLOT_BOTTOM, class: "cross", visibility: "hidden"}, svg);
-    const hit = el("rect", {x: LEFT, y: TOP, width: PLOT_W, height: PLOT_BOTTOM - TOP,
-      fill: "transparent"}, svg);
-    hit.addEventListener("pointermove", ev => {
-      const r = svg.getBoundingClientRect();
-      const px = (ev.clientX - r.left) * W / r.width;
-      setCursor(view[0] + (px - LEFT) / PLOT_W * (view[1] - view[0]));
-    });
-    hit.addEventListener("pointerleave", () => setCursor(null));
-    setCursor(cursor);
+    render();
+
+    return {
+      setView(newView) {
+        view = newView;
+        cursor = null;
+        render();
+      },
+    };
   }
 
-  function setCursor(t) {
-    cursor = t === null ? null : Math.min(view[1], Math.max(view[0], t));
-    if (cursor === null) {
-      cross.setAttribute("visibility", "hidden");
-      tip.hidden = true;
-      return;
-    }
-    const cx = x(cursor);
-    cross.setAttribute("x1", cx);
-    cross.setAttribute("x2", cx);
-    cross.setAttribute("visibility", "visible");
-
-    tip.replaceChildren();
-    const head = document.createElement("div");
-    head.className = "t";
-    head.textContent = `t = ${cursor.toFixed(3)} ms`;
-    tip.appendChild(head);
-    for (const lane of lanes) {
-      const row = document.createElement("div");
-      row.className = "row";
-      const name = document.createElement("span");
-      const key = document.createElement("span");
-      key.className = "key";
-      key.style.background = `var(--${lane.color})`;
-      name.append(key, lane.title);
-      const value = document.createElement("span");
-      const v = valueAt(lane, cursor);
-      value.textContent = lane.unit && typeof v !== "string" && v !== null
-        ? `${fmt(v)} ${lane.unit}` : fmt(v);
-      row.append(name, value);
-      tip.appendChild(row);
-    }
-    tip.hidden = false;
-    const r = svg.getBoundingClientRect(), wrap = chart.getBoundingClientRect();
-    const left = cx * r.width / W + (r.left - wrap.left);
-    const width = tip.offsetWidth;
-    tip.style.left = `${left + 12 + width > wrap.width ? left - 12 - width : left + 12}px`;
-  }
-
-  svg.addEventListener("keydown", ev => {
-    const step = (view[1] - view[0]) / 100;
-    if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
-      const start = cursor === null ? (view[0] + view[1]) / 2 : cursor;
-      setCursor(start + (ev.key === "ArrowRight" ? step : -step));
-      ev.preventDefault();
-    } else if (ev.key === "Escape") {
-      setCursor(null);
-    }
+  const seqChart = laneChart({
+    svg: document.getElementById("diagram"),
+    chart: document.getElementById("chart"),
+    tip: document.getElementById("tip"),
+    lanes: DATA.lanes,
+    xDomain: [0, DATA.first_adc_window_ms],
+    xLabel: "Time (ms)",
+    cursorText: v => `t = ${v.toFixed(3)} ms`,
   });
-  svg.addEventListener("blur", () => setCursor(null));
 
   for (const button of document.querySelectorAll("[data-view]")) {
     button.addEventListener("click", () => {
-      view = button.dataset.view === "full" ? [0, DATA.duration_ms] : [0, DATA.first_adc_window_ms];
       for (const b of document.querySelectorAll("[data-view]")) {
         b.setAttribute("aria-pressed", String(b === button));
       }
-      cursor = null;
-      render();
+      seqChart.setView(
+        button.dataset.view === "full" ? [0, DATA.duration_ms] : [0, DATA.first_adc_window_ms]
+      );
     });
   }
 
-  render();
+  DATA.pulses.forEach((pulse, i) => {
+    if (!pulse.lanes.length) return;
+    const xs = pulse.lanes[0].segments[0];
+    laneChart({
+      svg: document.getElementById(`pulse-diagram-${i}`),
+      chart: document.getElementById(`pulse-chart-${i}`),
+      tip: document.getElementById(`pulse-tip-${i}`),
+      lanes: pulse.lanes,
+      xDomain: [xs[0][0], xs[xs.length - 1][0]],
+      xLabel: `Position along G${pulse.axis} (mm)`,
+      cursorText: v => `x = ${v.toFixed(3)} mm`,
+      band: pulse.nominal_mm === null ? null : [-pulse.nominal_mm / 2, pulse.nominal_mm / 2],
+    });
+  });
 })();
 """
 

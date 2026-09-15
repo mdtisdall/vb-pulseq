@@ -1,7 +1,8 @@
 # Plan: RF pulse profiles and column cross-section in `seq-report`
 
-Status: Phase 1 is done (#11). Phase 2 is done (PR 2, not
-merged). D3 uses the user's choice after its gate failed (see
+Status: Phase 1 is done (#11). Phase 2 is done (#12). Phase 3 is done (PR 3, not
+merged). Task 4.1 is in progress on
+`feature/report-column`. D3 uses the user's choice after its gate failed (see
 the table). The other decisions use the recommendations.
 
 This is a planning document. It stays in `docs/` while Phases 2 to 4 are not
@@ -69,6 +70,10 @@ minimum-phase α of the sigpy SLR `ex` design: Mxy = 2·conj(α)·β carries its
 phase. With `cancel_alpha_phs=True`, the residual is 0.140 rad. No rephaser
 area gives less than 0.1165 rad for the current pulse. The planned 0.1 rad
 limit was wrong. A change to the sequence is a separate task.
+
+**Update (#13):** the 90° pulse now uses `cancel_alpha_phs=True`. The residual
+phase is 0.1404 rad for 5 mm and 3 mm. The FWHMs did not change. The
+`rf_profiles` test limit is still 1 rad and can be lowered in a later PR.
 
 ## Order of phases
 
@@ -242,12 +247,35 @@ subtle part.
 
 Write this contract into both sub-agent prompts:
 
-- **JSON key:** `pulses` in the `seq-data` data. Each item has `blocks`,
-  `use`, `axis`, `reason`, `notes`, `flip_deg`, `peak_b1_ut`, `energy_ut2_ms`,
-  `nominal_mm`, `x_mm`, `lanes` and `metrics`. Each lane has `id`, `title`,
-  `unit` and `points`.
-- **HTML:** a section `id="pulse-profiles"`, the table header text, and the
-  text for each reason.
+- **JSON key:** `pulses` in the `seq-data` data. It has one item for each
+  unique pulse, in the order of `rf_profiles.pulse_profiles`. Each item has:
+  - `blocks` (list of int), `use` (str), `axis` ("x", "y", "z" or null),
+    `reason` (str or null), `notes` (list of str);
+  - `flip_deg`, `peak_b1_ut`, `energy_ut2_ms` (numbers) and `nominal_mm`
+    (number or null);
+  - `lanes`: a list in the same format as the lanes of the sequence diagram
+    (`id`, `title`, `unit`, `color`, `kind` "line", `segments`, `domain`,
+    `ticks`, `tick_labels`, `empty`, `fill`). The list is empty when there is
+    a reason. Lane IDs and titles: `mxy_abs` "|Mxy|", `mz` "Mz", `phase`
+    "Phase after rephaser" (unit "rad"), `beta_sq` "|β|²". `segments` holds one
+    segment of [x_mm, value] points, rounded to 4 decimals. The `phase` lane
+    is different: it holds only the points where |Mxy| is at least 10% of its
+    maximum, split into continuous segments. Outside the slice, the phase is
+    noise. `color` is the
+    token of the select axis: "gx", "gy" or "gz";
+  - `metrics`: `fwhm_mm` and `edge_width_mm`, and `passband_ripple`,
+    `stopband_level` and `residual_phase_rad` when they exist. The dict is
+    empty when there is a reason.
+- **HTML:** a card `<section class="card" id="pulse-profiles">` with the
+  heading "RF pulse profiles", after the "Sequence diagram" card.
+  - Table headers: Blocks, Use, Axis, Flip (°), Peak B1 (µT), RF energy
+    (µT²·ms), W (mm), FWHM (mm), Edge 10–90% (mm), Passband ripple, Stopband
+    level, Residual phase (rad), Notes.
+  - A number that does not exist shows "—". The Notes cell holds the reason
+    and the notes, with the exact text from `rf_profiles`.
+  - The Blocks cell shows up to 4 block IDs, then "… (N blocks)".
+  - Each pulse that has lanes gets one chart, in an element with
+    `id="pulse-chart-<index>"`. The index is the position in `pulses`.
 
 ### Group A (two sub-agents in parallel)
 
@@ -287,6 +315,18 @@ Owns: `tests/test_report.py`. Write the tests from the contract.
   `5mm-bw260` and `3mm-bw260` in light and dark themes. Check the hover.
   Compare the sequence diagram with the page from `main`.
 - **3.5:** Add the new card to the "Review report" section of `README.md`.
+
+**As built:**
+
+- The phase lane is drawn only where |Mxy| is at least 10% of its maximum.
+  Outside the slice, the phase is noise.
+- The sequence diagram and the pulse charts use one JS function,
+  `laneChart`. The sequence diagram SVG is the same as on `main` in both
+  views (SHA-256 comparison). Its clip path ID is now `diagram-clip`.
+- The HTML holds the chart elements: `pulse-chart-<index>`,
+  `pulse-diagram-<index>` and `pulse-tip-<index>`.
+- The browser check used the DOM only, because the Browser pane was
+  hidden. It did not include a visual check of the light and dark themes.
 
 **Complete when:** the checks pass and the browser checks are done.
 
