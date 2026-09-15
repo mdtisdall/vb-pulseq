@@ -14,7 +14,7 @@ SYSTEM = se.prisma_system()
 
 @pytest.fixture(scope="module", params=["5mm_bw260", "3mm_bw260"])
 def params(request):
-    return replace(se.VARIANTS[request.param], num_repetitions=2)
+    return replace(se.VARIANTS[request.param], num_averages=2)
 
 
 @pytest.fixture(scope="module")

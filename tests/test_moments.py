@@ -133,7 +133,7 @@ def test_short_prephaser_moves_the_echo_earlier():
 
 
 def test_echo_pathway_matches_calculate_kspace():
-    seq = spin_echo.build_sequence(spin_echo.SpinEchoParams(num_repetitions=2))
+    seq = spin_echo.build_sequence(spin_echo.SpinEchoParams(num_averages=2))
     result = moments.adc_moments(seq)
     assert len(result) == 2
     k_adc = np.asarray(seq.calculate_kspace()[0])

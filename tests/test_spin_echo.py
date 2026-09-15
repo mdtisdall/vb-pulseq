@@ -14,7 +14,7 @@ from vb_pulseq.rf_sim import cayley_klein, magnetization, precess
 
 @pytest.fixture(scope="module", params=sorted(se.VARIANTS))
 def params(request):
-    return replace(se.VARIANTS[request.param], num_repetitions=2)
+    return replace(se.VARIANTS[request.param], num_averages=3)
 
 
 @pytest.fixture(scope="module")
@@ -28,6 +28,8 @@ def test_variants_cover_column_widths_and_bandwidths():
     for name, p in se.VARIANTS.items():
         assert se.variant_name(p) == name
         assert p.te == pytest.approx(20e-3)
+        assert p.tr == pytest.approx(5.0)
+        assert p.num_averages == 10
         assert (p.fov_readout, p.readout_matrix, p.readout_oversampling) == (0.128, 256, 2)
 
 
@@ -58,7 +60,58 @@ def test_gradients_are_within_design_limits(seq):
 
 
 def test_tr(seq, params):
-    assert seq.duration()[0] == pytest.approx(params.num_repetitions * params.tr)
+    assert seq.duration()[0] == pytest.approx(params.num_averages * params.tr)
+
+
+def _excitation_starts(seq) -> list[float]:
+    """Start time (s) of each excitation block."""
+    starts, t = [], 0.0
+    for block_id in seq.block_events:
+        block = seq.get_block(block_id)
+        if block.rf is not None and block.rf.use == "excitation":
+            starts.append(t)
+        t += seq.block_durations[block_id]
+    return starts
+
+
+def _every_tr(params) -> list[float]:
+    return [k * params.tr for k in range(params.num_averages)]
+
+
+def test_excitations_start_every_tr_in_the_written_file(seq_from_file, params):
+    # The block durations in the file are in raster units, so rounding could move later TRs.
+    assert _excitation_starts(seq_from_file) == pytest.approx(_every_tr(params), rel=0, abs=1e-9)
+    assert seq_from_file.duration()[0] == pytest.approx(
+        params.num_averages * params.tr, rel=0, abs=1e-9
+    )
+
+
+@pytest.fixture(scope="module")
+def shortest_tr_file(params, tmp_path_factory):
+    """The version at its shortest TR, written to a .seq file and read back."""
+    shortest = replace(params, tr=se.shortest_tr(params))
+    path = tmp_path_factory.mktemp("seq") / f"{se.variant_name(params)}_shortest_tr.seq"
+    se.build_sequence(shortest).write(str(path))
+    read = pp.Sequence(se.design_system())
+    read.read(str(path))
+    return shortest, read
+
+
+def test_shortest_tr_ends_each_tr_with_the_readout(shortest_tr_file):
+    shortest, seq = shortest_tr_file
+    assert 20e-3 < shortest.tr < 30e-3
+    ok, report = seq.check_timing()
+    assert ok, report
+    assert _blocks(seq)[-1].adc is not None  # no delay after the last readout
+    assert _excitation_starts(seq) == pytest.approx(_every_tr(shortest), rel=0, abs=1e-9)
+    assert seq.duration()[0] == pytest.approx(shortest.num_averages * shortest.tr, rel=0, abs=1e-9)
+    assert float(np.atleast_1d(seq.definitions["TR"])[0]) == pytest.approx(shortest.tr)
+
+
+def test_tr_shorter_than_the_shortest_is_rejected(params):
+    tr = se.shortest_tr(params) - se.design_system().block_duration_raster
+    with pytest.raises(ValueError, match="shorter than one repetition"):
+        se.build_sequence(replace(params, tr=tr))
 
 
 def _num_samples(params):
@@ -67,7 +120,7 @@ def _num_samples(params):
 
 def test_spin_echo_is_on_sample_n_over_2_at_te(seq, params):
     _, _, t_ex, t_ref, t_adc = seq.calculate_kspace()
-    t_adc = np.asarray(t_adc).reshape(params.num_repetitions, _num_samples(params))
+    t_adc = np.asarray(t_adc).reshape(params.num_averages, _num_samples(params))
     assert se.echo_sample(_num_samples(params)) == 256
     for ex, ref, adc in zip(t_ex, t_ref, t_adc):
         echo = adc[se.echo_sample(_num_samples(params))]
@@ -79,7 +132,7 @@ def test_spin_echo_is_on_sample_n_over_2_at_te(seq, params):
 
 def test_readout_encodes_fov_at_resolution_with_oversampling(seq, params):
     k_adc = np.asarray(seq.calculate_kspace()[0])
-    kx = k_adc[0].reshape(params.num_repetitions, _num_samples(params))
+    kx = k_adc[0].reshape(params.num_averages, _num_samples(params))
     dk = 1 / (params.readout_oversampling * params.fov_readout)  # 1/m, ADC FOV 256 mm
     center = se.echo_sample(_num_samples(params))
     for line in kx:
@@ -182,7 +235,7 @@ def seq_from_file(seq, params, tmp_path_factory):
 @pytest.fixture(scope="module")
 def adc_moments(seq_from_file, params):
     result = moments.adc_moments(seq_from_file)
-    assert len(result) == params.num_repetitions
+    assert len(result) == params.num_averages
     return result
 
 
@@ -206,6 +259,21 @@ def test_adc_labels_do_not_flag_a_reversed_readout(seq_from_file):
     assert _readout_block(seq_from_file).gx.amplitude > 0
     labels = seq_from_file.evaluate_labels(evolution="adc")
     assert not np.any(labels.get("REV", 0))
+
+
+def test_each_adc_sets_the_avg_counter_to_its_average(seq_from_file, params):
+    blocks = _blocks(seq_from_file)
+    adc_blocks = [b for b in blocks if b.adc is not None]
+    assert len(adc_blocks) == params.num_averages
+    for avg, block in enumerate(adc_blocks):
+        assert {"label": "AVG", "type": "labelset", "value": avg} in [
+            vars(lab) for lab in block.label.values()
+        ]
+    labels = seq_from_file.evaluate_labels(evolution="adc")
+    assert list(labels["AVG"]) == list(range(params.num_averages))
+    # The other counters stay 0, so only AVG separates the ADCs.
+    for counter in ("SLC", "SEG", "REP", "SET", "ECO", "PHS", "LIN", "PAR", "ACQ"):
+        assert not np.any(labels.get(counter, 0)), counter
 
 
 def test_echo_is_refocused_on_the_column_axes_at_adc_start(adc_moments, params):
@@ -304,5 +372,6 @@ def test_main_writes_every_variant(tmp_path):
         assert "[BLOCKS]" in text
         assert f"Name vb_spin_echo_{name}" in text
         assert "extension LABELSET" in text
+        assert " 9 AVG\n" in text
         for flag in se.UI_POSITIONING_FLAGS:
             assert f" 0 {flag}\n" in text

@@ -700,6 +700,7 @@ def _rf_exposure_html(exposure: dict) -> str:
 
 
 _PNS_MAX_POINTS = 4000  # the most points drawn in each PNS lane
+_PNS_ZERO_PERCENT = 0.01  # the TR zoom leaves out the inside of runs at or below this
 
 
 def _max_envelope(
@@ -712,6 +713,50 @@ def _max_envelope(
         return t, values
     starts = np.arange(0, values.size, step)
     return t[starts], np.maximum.reduceat(values, starts)
+
+
+def _active_samples(
+    t: np.ndarray, values: np.ndarray, floor: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """The samples above `floor`, the samples next to them, and the first and last sample.
+    A run at or below `floor` keeps only its ends, so it is drawn as a straight line."""
+    above = values > floor
+    keep = above.copy()
+    keep[1:] |= above[:-1]
+    keep[:-1] |= above[1:]
+    keep[[0, -1]] = True
+    return t[keep], values[keep]
+
+
+def _peak_tr_window(seq: pp.Sequence, peak_time_s: float | None) -> tuple[float, float] | None:
+    """Start and end (s) of the TR that holds `peak_time_s`, counted from the sequence
+    start in steps of the TR definition. None without a TR definition, or when the
+    sequence is not longer than one TR."""
+    tr = seq.definitions.get("TR")
+    if tr is None or peak_time_s is None:
+        return None
+    tr = float(np.atleast_1d(tr)[0])
+    duration = seq.duration()[0]
+    if tr <= 0 or duration <= tr * (1 + 1e-9):
+        return None
+    start = math.floor(peak_time_s / tr + 1e-9) * tr
+    return start, min(start + tr, duration)
+
+
+def _pns_lane(lane_id: str, title: str, color: str, top: float, t, values) -> dict:
+    return {
+        "id": lane_id,
+        "title": title,
+        "unit": "%",
+        "color": color,
+        "kind": "line",
+        "segments": [_points(t, values, digits=2)],
+        "domain": [0.0, top],
+        "ticks": [0.0, 100.0],
+        "tick_labels": ["0", "100"],
+        "empty": False,
+        "fill": None,
+    }
 
 
 def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
@@ -728,30 +773,29 @@ def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
         "axis_peaks_percent": {axis: round(100 * v, 2) for axis, v in p.axis_peaks.items()},
         "end_ms": round(float(p.t_s[-1]) * 1e3, 4) if p.t_s.size else None,
         "lanes": [],
+        # The TR that holds the peak, in ms, and the lanes over only that TR; None and []
+        # without a TR definition or with only one TR.
+        "peak_tr_ms": None,
+        "peak_tr_lanes": [],
     }
     if p.reason is not None:
         return out
 
+    window = _peak_tr_window(seq, p.peak_time_s)
+    if window is not None:
+        out["peak_tr_ms"] = [round(w * 1e3, 4) for w in window]
+        inside = (p.t_s >= window[0]) & (p.t_s <= window[1])
     top = 1.1 * max(100.0, 100 * p.peak)
     series = [("pns", "All axes", "ink-2", p.norm)]
     series += [(f"g{a}", f"G{a}", _AXIS_COLOR[a], p.axes[a]) for a in "xyz"]
     for lane_id, title, color, values in series:
         t, v = _max_envelope(p.t_s, 100 * values, _PNS_MAX_POINTS)
-        out["lanes"].append(
-            {
-                "id": lane_id,
-                "title": title,
-                "unit": "%",
-                "color": color,
-                "kind": "line",
-                "segments": [_points(t, v, digits=2)],
-                "domain": [0.0, top],
-                "ticks": [0.0, 100.0],
-                "tick_labels": ["0", "100"],
-                "empty": False,
-                "fill": None,
-            }
-        )
+        out["lanes"].append(_pns_lane(lane_id, title, color, top, t, v))
+        if window is not None:
+            # A long TR is mostly zero PNS: leave out those samples to keep more detail.
+            t, v = _active_samples(p.t_s[inside], 100 * values[inside], _PNS_ZERO_PERCENT)
+            t, v = _max_envelope(t, v, _PNS_MAX_POINTS)
+            out["peak_tr_lanes"].append(_pns_lane(lane_id, title, color, top, t, v))
     return out
 
 
@@ -795,6 +839,22 @@ def _pns_html(p: dict) -> str:
         "PNS prediction: all axes, Gx, Gy and Gz in percent of the stimulation limit "
         f"against time, peak {peak:.1f} %"
     )
+    controls = zoom_note = ""
+    if p["peak_tr_ms"] is not None:
+        lo, hi = p["peak_tr_ms"]
+        controls = (
+            '<div class="controls" role="group" aria-label="PNS time window">'
+            '<button type="button" data-pns-view="full" aria-pressed="true">'
+            f"Full sequence (0–{p['end_ms']:g} ms)</button>"
+            '<button type="button" data-pns-view="peak-tr" aria-pressed="false">'
+            f"TR with the highest PNS ({lo:g}–{hi:g} ms)</button></div>"
+        )
+        zoom_note = (
+            "TR with the highest PNS shows the TR that holds the peak, counted from the "
+            "sequence start in steps of the TR definition. Its lanes leave out the inside of "
+            f"each run of samples at or below {_PNS_ZERO_PERCENT:g} %, so they keep more "
+            "detail. "
+        )
     chart = (
         '<div class="chart" id="pns-chart">'
         f'<svg id="pns-diagram" tabindex="0" role="img" aria-label="{html.escape(aria)}"></svg>'
@@ -807,11 +867,11 @@ def _pns_html(p: dict) -> str:
         "stimulation limit. All axes is the root-sum-of-squares of the three, and the check "
         "passes below 100 %. The gradients are sampled at the gradient raster time up to the "
         "last gradient point. When there are more than "
-        f"{_PNS_MAX_POINTS} samples, each lane draws the maximum of each run of samples. The "
-        "model can be inaccurate, and the scanner's own stimulation monitor decides: record "
-        "the PNS level that the scanner reports.</p>"
+        f"{_PNS_MAX_POINTS} samples, each lane draws the maximum of each run of samples. "
+        f"{zoom_note}The model can be inaccurate, and the scanner's own stimulation monitor "
+        "decides: record the PNS level that the scanner reports.</p>"
     )
-    return status + source + table + chart + note
+    return status + source + table + controls + chart + note
 
 
 def render_report(
@@ -854,6 +914,13 @@ def render_report(
         f"Duration {data['duration_ms']:g} ms · {len(blocks)} blocks · "
         f"pypulseq {version('pypulseq')}"
     )
+    peak_tr = data["pns"]["peak_tr_ms"]
+    peak_tr_button = (
+        '\n<button type="button" data-view="peak-tr" aria-pressed="false">'
+        f"TR with the highest PNS ({peak_tr[0]:g}–{peak_tr[1]:g} ms)</button>"
+        if peak_tr is not None
+        else ""
+    )
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     page = (
         _TEMPLATE.replace("__TITLE__", html.escape(title))
@@ -862,6 +929,7 @@ def render_report(
         .replace("__RF_EXPOSURE__", exposure_html)
         .replace("__FIRST_ADC_MS__", f"{data['first_adc_window_ms']:.3g}")
         .replace("__FULL_MS__", f"{data['duration_ms']:g}")
+        .replace("__PEAK_TR_BUTTON__", peak_tr_button)
         .replace("__SPECTRUM__", _spectrum_html(data["spectrum"]))
         .replace("__PNS__", _pns_html(data["pns"]))
         .replace("__DEFINITIONS__", definitions)
@@ -1011,7 +1079,7 @@ __RF_EXPOSURE__
 <h2>Sequence diagram</h2>
 <div class="controls" role="group" aria-label="Time window">
 <button type="button" data-view="first-adc" aria-pressed="true">First ADC (0–__FIRST_ADC_MS__ ms)</button>
-<button type="button" data-view="full" aria-pressed="false">Full sequence (0–__FULL_MS__ ms)</button>
+<button type="button" data-view="full" aria-pressed="false">Full sequence (0–__FULL_MS__ ms)</button>__PEAK_TR_BUTTON__
 </div>
 <div class="chart" id="chart">
 <svg id="diagram" tabindex="0" role="img"
@@ -1281,14 +1349,17 @@ _SCRIPT = """
     cursorText: v => `t = ${v.toFixed(3)} ms`,
   });
 
+  const seqViews = {
+    "first-adc": [0, DATA.first_adc_window_ms],
+    full: [0, DATA.duration_ms],
+    "peak-tr": DATA.pns.peak_tr_ms,
+  };
   for (const button of document.querySelectorAll("[data-view]")) {
     button.addEventListener("click", () => {
       for (const b of document.querySelectorAll("[data-view]")) {
         b.setAttribute("aria-pressed", String(b === button));
       }
-      seqChart.setView(
-        button.dataset.view === "full" ? [0, DATA.duration_ms] : [0, DATA.first_adc_window_ms]
-      );
+      seqChart.setView(seqViews[button.dataset.view]);
     });
   }
 
@@ -1357,7 +1428,7 @@ _SCRIPT = """
   }
 
   if (DATA.pns.reason === null) {
-    laneChart({
+    const pnsChart = laneChart({
       svg: document.getElementById("pns-diagram"),
       chart: document.getElementById("pns-chart"),
       tip: document.getElementById("pns-tip"),
@@ -1366,6 +1437,17 @@ _SCRIPT = """
       xLabel: "Time (ms)",
       cursorText: v => `t = ${v.toFixed(3)} ms`,
     });
+
+    for (const button of document.querySelectorAll("[data-pns-view]")) {
+      button.addEventListener("click", () => {
+        for (const b of document.querySelectorAll("[data-pns-view]")) {
+          b.setAttribute("aria-pressed", String(b === button));
+        }
+        const peakTr = button.dataset.pnsView === "peak-tr";
+        pnsChart.setLanes(peakTr ? DATA.pns.peak_tr_lanes : DATA.pns.lanes);
+        pnsChart.setView(peakTr ? DATA.pns.peak_tr_ms : [0, DATA.pns.end_ms]);
+      });
+    }
   }
 
   // The column cross-section map: a canvas raster (the product of the two profiles) with
