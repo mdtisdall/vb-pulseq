@@ -16,8 +16,12 @@ actual profiles close to the nominal thickness, so the column cross-section is
 roughly square (simulated FWHM about 5.1 mm × 4.7 mm for the 5 mm version and
 3.1 mm × 2.8 mm for the 3 mm version).
 
+Gradients are capped at 20 mT/m and 50 T/m/s (`design_system`), below the
+hardware limits. This caps the readout bandwidth at about 426 Hz/pixel, and the
+crushers use 3 cycles so that every version fits TE 20 ms.
+
 `vb-spin-echo` writes one file for each column width (5 mm, 3 mm) and readout
-bandwidth (100, 260, 650 Hz/pixel), all at TE 20 ms. `vb-spin-echo-bandwidths`
+bandwidth (100, 260, 400 Hz/pixel), all at TE 20 ms. `vb-spin-echo-bandwidths`
 prints the readout bandwidths that fit, with the shortest TE for each.
 
 The column is positioned on the scanner UI. Gradients are in logical
@@ -46,18 +50,28 @@ UI_POSITIONING_FLAGS = ("NOPOS", "NOROT", "NOSCL")
 FAT_SHIFT_PPM = 3.4
 
 
-def prisma_system() -> pp.Opts:
-    """Siemens 3T (Prisma-like) system limits."""
+def _siemens_3t(max_grad: float, max_slew: float) -> pp.Opts:
+    """Siemens 3T timing and field, with gradient limits in mT/m and T/m/s."""
     return pp.Opts(
-        max_grad=32,
+        max_grad=max_grad,
         grad_unit="mT/m",
-        max_slew=130,
+        max_slew=max_slew,
         slew_unit="T/m/s",
         rf_ringdown_time=100e-6,
         rf_dead_time=100e-6,
         adc_dead_time=10e-6,
         B0=2.89,
     )
+
+
+def prisma_system() -> pp.Opts:
+    """Siemens 3T (Prisma-like) hardware limits."""
+    return _siemens_3t(max_grad=32, max_slew=130)
+
+
+def design_system() -> pp.Opts:
+    """Limits that vb-spin-echo is built with: gradients capped at 20 mT/m and 50 T/m/s."""
+    return _siemens_3t(max_grad=20, max_slew=50)
 
 
 @dataclass(frozen=True)
@@ -67,7 +81,7 @@ class SpinEchoParams:
     slice_thickness: float = 5e-3  # m, both pulses: the column width along y and z
     rf_duration: float = 6e-3  # s, both pulses
     time_bw_product: float = 6.0  # both pulses
-    crusher_cycles: float = 4.0  # phase cycles across the column width, each crusher
+    crusher_cycles: float = 3.0  # phase cycles across the column width, each crusher
     fov_readout: float = 128e-3  # m, encoded FOV along the column
     readout_matrix: int = 256  # pixels: 0.5 mm at 128 mm
     readout_oversampling: int = 2  # ADC samples for each pixel
@@ -78,7 +92,7 @@ class SpinEchoParams:
 # The versions to compare on the scanner. `main` writes one
 # vb_spin_echo_<name>.seq file for each.
 COLUMN_WIDTHS = {"5mm": 5e-3, "3mm": 3e-3}
-BANDWIDTHS = (100, 260, 650)  # Hz/pixel
+BANDWIDTHS = (100, 260, 400)  # Hz/pixel
 VARIANTS = {
     f"{width}_bw{bandwidth}": SpinEchoParams(
         slice_thickness=thickness, bandwidth_per_pixel=bandwidth
@@ -88,7 +102,7 @@ VARIANTS = {
 }
 
 # Bandwidths that `vb-spin-echo-bandwidths` prints by default, Hz/pixel.
-TABLE_BANDWIDTHS = (50, 75, 100, 130, 160, 200, 260, 300, 400, 500, 600, 650, 680, 700)
+TABLE_BANDWIDTHS = (50, 75, 100, 125, 150, 200, 260, 300, 350, 400, 425, 450)
 
 
 def variant_name(params: SpinEchoParams) -> str:
@@ -204,7 +218,7 @@ def build_sequence(
     params: SpinEchoParams | None = None, system: pp.Opts | None = None
 ) -> pp.Sequence:
     params = params or SpinEchoParams()
-    system = system or prisma_system()
+    system = system or design_system()
     seq = pp.Sequence(system)
 
     column = _column_events(params, system)
@@ -272,7 +286,7 @@ def bandwidth_table(bandwidths=TABLE_BANDWIDTHS, system: pp.Opts | None = None) 
     A row for a bandwidth whose readout gradient is above the system limit has
     only "requested" and "error".
     """
-    system = system or prisma_system()
+    system = system or design_system()
     columns = {
         width: _column_events(SpinEchoParams(slice_thickness=thickness), system)
         for width, thickness in COLUMN_WIDTHS.items()
@@ -316,12 +330,13 @@ def bandwidths_main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     params = SpinEchoParams()
-    system = prisma_system()
+    system = design_system()
     te = params.te
     widths = list(COLUMN_WIDTHS)
     print(
         f"FOV {params.fov_readout * 1e3:g} mm, {params.readout_matrix} pixels, "
-        f"{params.readout_oversampling}x oversampling, TE {te * 1e3:g} ms"
+        f"{params.readout_oversampling}x oversampling, TE {te * 1e3:g} ms, gradients up to "
+        f"{system.max_grad / system.gamma * 1e3:g} mT/m and {system.max_slew / system.gamma:g} T/m/s"
     )
     header = (
         f"{'BW/px Hz':>9} {'dwell us':>9} {'ADC BW kHz':>11} {'ADC ms':>7} {'Gx mT/m':>8} "
