@@ -6,7 +6,7 @@ Pulseq sequences written with pypulseq.
 
 | Command | Sequence |
 |---|---|
-| `vb-spin-echo [out_dir]` | Spin echo that refocuses one column and reads out a profile along it: 90° selective along the slice axis, crushed 180° selective along the phase-encode axis, readout gradient along the column (128 mm FOV, 0.5 mm, 256 pixels, 2× oversampling to 512 ADC samples), echo (k = 0) on ADC sample 257 of 512 (0-based N/2 = 256). No phase encoding. Both pulses are SLR designs from sigpy (6 ms, TBW 6, same nominal thickness). Writes six versions to compare on the scanner, `vb_spin_echo_<width>_bw<bandwidth>.seq`: column width 5 mm (about 5.1 × 4.7 mm, simulated FWHM) or 3 mm (about 3.1 × 2.8 mm), and readout bandwidth 100, 260 or 400 Hz/pixel. Siemens 3T, gradients capped at 20 mT/m and 50 T/m/s; crushers 3 cycles across the column width; TE 20 ms, TR 500 ms. The column is positioned on the scanner UI: the interpreter applies the UI rotation, shift and scaling (NOPOS, NOROT and NOSCL are set to 0; FOV definition 128 mm readout × column width × column width). Scanner checks still to do: [docs/scanner-test-plan.md](docs/scanner-test-plan.md). |
+| `vb-spin-echo [out_dir]` | Spin echo that refocuses one column and reads out a profile along it: 90° selective along the slice axis, crushed 180° selective along the phase-encode axis, readout gradient along the column (128 mm FOV, 0.5 mm, 256 pixels, 2× oversampling to 512 ADC samples), echo (k = 0) on ADC sample 257 of 512 (0-based N/2 = 256). No phase encoding. Both pulses are SLR designs from sigpy (6 ms, TBW 6, same nominal thickness). Writes six versions to compare on the scanner, `vb_spin_echo_<width>_bw<bandwidth>.seq`: column width 5 mm (about 5.1 × 4.7 mm, simulated FWHM) or 3 mm (about 3.1 × 2.8 mm), and readout bandwidth 100, 260 or 400 Hz/pixel. Siemens 3T, gradients capped at 20 mT/m and 50 T/m/s; crushers 3 cycles across the column width; TE 20 ms, TR 5 s, 10 averages (one TR each; the ADC of average i sets the AVG counter to i, 0–9, in the raw data header). The column is positioned on the scanner UI: the interpreter applies the UI rotation, shift and scaling (NOPOS, NOROT and NOSCL are set to 0; FOV definition 128 mm readout × column width × column width). Scanner checks still to do: [docs/scanner-test-plan.md](docs/scanner-test-plan.md). |
 | `vb-spin-echo-bandwidths [bandwidth ...]` | Prints, for each readout bandwidth (Hz/pixel), the dwell time, ADC bandwidth and duration, readout gradient, shortest TE for each column width, whether TE 20 ms fits, fat shift in pixels and relative SNR. Bandwidths whose readout gradient is above the 20 mT/m cap (about 426 Hz/pixel) are marked. |
 
 ## Review report
@@ -59,6 +59,11 @@ Give the scanner's gradient `.asc` file with `--gradient-asc PATH`. The file is
 confidential: keep it outside this repository. Without the file, the card uses
 pypulseq's example hardware, which is not a real scanner, and says so. A peak
 at or above 100 % is shown in the card and does not change the exit code.
+When the sequence has a TR definition and is longer than one TR, a button on
+the PNS chart and one on the sequence diagram zoom to the TR that holds the PNS
+peak. The model runs over the whole sequence, so effects that build up over
+several TRs are included, and a vb-spin-echo report (10 averages, 50 s) takes
+about 30 s.
 
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.

@@ -66,9 +66,10 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 | ∫B1² dt per pulse | 90°: 33 µT²·ms; 180°: 264 µT²·ms |
 | Readout | Along the column (x): 128 mm FOV, 0.5 mm, 256 pixels; 2× oversampling, 512 ADC samples over 256 mm; no phase encoding |
 | Echo position | On sample 257 of 512 (1-based; 0-based N/2 = 256, where FFT-based reconstruction expects k = 0) |
-| TE / TR | 20 ms / 500 ms |
+| TE / TR | 20 ms / 5 s |
+| Averages | 10, one TR each (sequence duration 50 s) |
 | Gradient limits | 20 mT/m and 50 T/m/s for every gradient |
-| Labels | NOPOS = NOROT = NOSCL = 0 (UI position, rotation and scaling applied) |
+| Labels | NOPOS = NOROT = NOSCL = 0 (UI position, rotation and scaling applied); AVG = 0 to 9, set on the ADC of each average; all other counters 0 |
 | Extra definitions | `BandwidthPerPixel`, `ReadoutOversamplingFactor` |
 
 ## Setup
@@ -122,7 +123,7 @@ Pass when all three bandwidths run with the expected dwell times, or the shortes
 
 ### 4. Echo formation and timing
 
-1. In the uniform phantom, acquire at least 10 repetitions (averages or repeated measurements) with each bandwidth.
+1. In the uniform phantom, run each bandwidth. Each run acquires 10 averages.
 2. Export the raw data. Echo magnitude should peak at sample 257 of 512 (1-based).
 3. Record the echo position in samples. A shift that grows with bandwidth points to a readout gradient delay: each 10 µs of delay moves the echo about 0.5, 1.3 and 2.0 samples at 100, 260 and 400 Hz/pixel. Estimate the delay from the three shifts.
 4. Check the echo phase and amplitude from one repetition to the next.
@@ -215,7 +216,7 @@ Pass when no version is refused, and any PNS warning, heating message or acousti
 
 ### 15. Raw data
 
-For each version, confirm that the raw data (twix) exports and opens with 512 samples for each ADC, one ADC for each TR, the dwell time from the table above, and no unexpected counters or flags.
+For each version, confirm that the raw data (twix) exports and opens with 512 samples for each ADC, one ADC for each TR (10 ADCs), the dwell time from the table above, and no unexpected counters or flags. Each ADC must have a different average counter (MDH `ushAcquisition`, `Ave` in mapVBVD), 0 to 9 in acquisition order, and all other counters 0. Confirm that the scanner does not average the 10 ADCs into one before the raw data is written.
 
 ### 16. 5 mm and 3 mm comparison
 

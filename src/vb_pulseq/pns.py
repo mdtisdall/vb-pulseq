@@ -20,6 +20,9 @@ from pypulseq.utils.siemens.readasc import readasc
 
 EXAMPLE_HARDWARE = "pypulseq example hardware (not a real scanner)"
 NO_GRADIENTS = "no gradients"
+# Samples within this fraction of the peak count as the peak. Identical TRs differ only by
+# rounding, so the peak time is in the first of them.
+PEAK_TOLERANCE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -37,7 +40,11 @@ class PnsPrediction:
 
     @property
     def peak_time_s(self) -> float | None:
-        return float(self.t_s[int(np.argmax(self.norm))]) if self.norm.size else None
+        """The first sample time within PEAK_TOLERANCE of the peak."""
+        if not self.norm.size:
+            return None
+        first = np.flatnonzero(self.norm >= self.peak * (1 - PEAK_TOLERANCE))[0]
+        return float(self.t_s[first])
 
     @property
     def axis_peaks(self) -> dict[str, float]:

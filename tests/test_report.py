@@ -1,6 +1,9 @@
 import json
 import math
 import re
+from dataclasses import replace
+from functools import partial
+from types import SimpleNamespace
 
 import numpy as np
 import pypulseq as pp
@@ -8,16 +11,18 @@ import pytest
 
 from vb_pulseq import column, pns, report, spin_echo
 
+ONE_TR = spin_echo.SpinEchoParams(num_averages=1)
+
 
 @pytest.fixture(scope="module")
 def lanes():
-    data = report.sequence_data(spin_echo.build_sequence())
+    data = report.sequence_data(spin_echo.build_sequence(ONE_TR))
     return data, {lane["id"]: lane for lane in data["lanes"]}
 
 
 def test_spin_echo_lanes(lanes):
     data, by_id = lanes
-    assert data["duration_ms"] == pytest.approx(500)
+    assert data["duration_ms"] == pytest.approx(5000)
     for axis in ("gx", "gy", "gz"):
         assert not by_id[axis]["empty"]
         assert max(abs(v) for _, v in by_id[axis]["segments"][0]) <= 20.001  # mT/m
@@ -39,7 +44,7 @@ def test_block_table(lanes):
 
 def test_report_for_valid_sequence(tmp_path):
     out = tmp_path / "se.report.html"
-    errors = report.write_report(spin_echo.build_sequence(), out, title="vb-spin-echo")
+    errors = report.write_report(spin_echo.build_sequence(ONE_TR), out, title="vb-spin-echo")
     page = out.read_text()
     assert errors == []
     assert "Timing check passed" in page
@@ -65,10 +70,19 @@ def test_report_lists_timing_errors(tmp_path):
     assert "RF_DEAD_TIME" in page
 
 
-def test_main_exit_code(tmp_path, capsys):
+def test_main_exit_code(tmp_path, capsys, monkeypatch):
     assert sorted(report.SEQUENCES) == [
         f"vb-spin-echo-{w}-bw{bw}" for w in ("3mm", "5mm") for bw in (100, 260, 400)
     ]
+    # The whole .seq file: 10 averages at TR 5 s.
+    full = report.SEQUENCES["vb-spin-echo-5mm-bw260"]()
+    assert full.duration()[0] == pytest.approx(50.0)
+    assert len([i for i in full.block_events if full.get_block(i).adc is not None]) == 10
+    # One TR keeps the PNS prediction fast; the report_at_tr tests cover whole files.
+    one_tr = replace(spin_echo.VARIANTS["3mm_bw400"], num_averages=1)
+    monkeypatch.setitem(
+        report.SEQUENCES, "vb-spin-echo-3mm-bw400", partial(spin_echo.build_sequence, one_tr)
+    )
     out = tmp_path / "se.report.html"
     assert report.main(["vb-spin-echo-3mm-bw400", str(out)]) == 0
     assert out.exists()
@@ -88,7 +102,7 @@ def test_zero_phase_rf_and_zero_gradient_are_events():
 
 @pytest.fixture(scope="module")
 def pulse_data():
-    return report.pulse_profile_data(spin_echo.build_sequence())
+    return report.pulse_profile_data(spin_echo.build_sequence(ONE_TR))
 
 
 def test_pulse_profile_data_for_spin_echo(pulse_data):
@@ -140,7 +154,7 @@ def test_pulse_profile_data_for_spin_echo(pulse_data):
 
 def test_report_has_pulse_profiles_card(tmp_path):
     out = tmp_path / "se.report.html"
-    report.write_report(spin_echo.build_sequence(), out, title="vb-spin-echo")
+    report.write_report(spin_echo.build_sequence(ONE_TR), out, title="vb-spin-echo")
     page = out.read_text()
 
     assert 'id="pulse-profiles"' in page
@@ -231,7 +245,7 @@ def test_pulse_without_slice_thickness_definition(tmp_path):
 
 @pytest.fixture(scope="module")
 def default_seq():
-    return spin_echo.build_sequence()
+    return spin_echo.build_sequence(ONE_TR)
 
 
 @pytest.fixture(scope="module")
@@ -389,15 +403,15 @@ def test_report_without_gradients_has_no_spectrum_chart(tmp_path):
 def test_rf_exposure_data_for_spin_echo(default_seq, pulse_data):
     data = report.rf_exposure_data(default_seq)
     assert data["num_pulses"] == 2
-    assert data["duration_ms"] == pytest.approx(500)
+    assert data["duration_ms"] == pytest.approx(5000)
     ex, ref = pulse_data
     assert data["peak_b1_ut"] == pytest.approx(ref["peak_b1_ut"], abs=1e-3)
     assert data["peak_block"] == ref["blocks"][0]
     assert data["energy_ut2_ms"] == pytest.approx(
         ex["energy_ut2_ms"] + ref["energy_ut2_ms"], rel=1e-3
     )
-    assert data["b1rms_ut"] == pytest.approx(math.sqrt(data["energy_ut2_ms"] / 500), rel=1e-3)
-    # 500 ms divides 10 s, so the highest 10 s window has the same B1+rms.
+    assert data["b1rms_ut"] == pytest.approx(math.sqrt(data["energy_ut2_ms"] / 5000), rel=1e-3)
+    # 5 s divides 10 s, so the highest 10 s window has the same B1+rms.
     assert data["b1rms_window_ut"] == pytest.approx(data["b1rms_ut"], rel=1e-3)
 
 
@@ -445,6 +459,9 @@ def test_pns_data_for_spin_echo(default_seq):
     all_axes = data["lanes"][0]["segments"][0]
     assert max(v for _, v in all_axes) == pytest.approx(data["peak_percent"], abs=0.01)
     assert all_axes[-1][0] == data["end_ms"]
+    # One TR: nothing to zoom to.
+    assert data["peak_tr_ms"] is None
+    assert data["peak_tr_lanes"] == []
 
 
 def test_max_envelope_keeps_the_maximum_of_each_run():
@@ -455,6 +472,72 @@ def test_max_envelope_keeps_the_maximum_of_each_run():
     assert len(ev) == len(et) <= 4000
     assert ev.max() == 3.0
     assert et[0] == 0
+
+
+def _three_trs(peak_tr: int) -> pp.Sequence:
+    """Three 50 ms TRs, each a Gy trapezoid and a delay. TR `peak_tr` has the fastest slew."""
+    system = spin_echo.prisma_system()
+    seq = pp.Sequence(system)
+    for i in range(3):
+        g = pp.make_trapezoid(
+            channel="y",
+            amplitude=0.3 * system.max_grad,
+            rise_time=0.1e-3 if i == peak_tr else 0.4e-3,
+            flat_time=2e-3,
+            system=system,
+        )
+        seq.add_block(g)
+        seq.add_block(pp.make_delay(50e-3 - pp.calc_duration(g)))
+    seq.set_definition("TR", 50e-3)
+    return seq
+
+
+@pytest.mark.parametrize("peak_tr", [0, 1, 2])
+def test_pns_data_zooms_to_the_tr_with_the_highest_pns(peak_tr):
+    data = report.pns_data(_three_trs(peak_tr))
+    lo, hi = 50 * peak_tr, 50 * (peak_tr + 1)
+    assert data["peak_tr_ms"] == pytest.approx([lo, hi])
+    assert lo <= data["peak_time_ms"] <= hi
+    assert len(data["peak_tr_lanes"]) == len(data["lanes"])
+    for full, zoom in zip(data["lanes"], data["peak_tr_lanes"], strict=True):
+        points = zoom["segments"][0]
+        without_points = [
+            {k: v for k, v in lane.items() if k != "segments"} for lane in (full, zoom)
+        ]
+        assert without_points[0] == without_points[1]
+        assert 0 < len(points) <= report._PNS_MAX_POINTS
+        assert all(lo <= t <= hi for t, _ in points)
+    zoom_all = data["peak_tr_lanes"][0]["segments"][0]
+    assert max(v for _, v in zoom_all) == pytest.approx(data["peak_percent"], abs=0.01)
+
+
+def test_pns_data_without_a_tr_definition_has_no_zoom():
+    seq = _three_trs(1)
+    del seq.definitions["TR"]
+    data = report.pns_data(seq)
+    assert data["peak_tr_ms"] is None
+    assert data["peak_tr_lanes"] == []
+
+
+def test_active_samples_keep_the_ends_of_zero_runs():
+    t = np.arange(10.0)
+    values = np.array([0, 0, 0, 1, 2, 0, 0, 0, 0, 0.0])
+    kept_t, kept_v = report._active_samples(t, values, 0.01)
+    assert list(kept_t) == [0, 2, 3, 4, 5, 9]
+    assert list(kept_v) == [0, 0, 1, 2, 0, 0]
+
+
+def test_report_has_peak_tr_buttons(tmp_path):
+    out = tmp_path / "trs.report.html"
+    report.write_report(_three_trs(1), out, title="three TRs")
+    page = out.read_text()
+    label = "TR with the highest PNS (50–100 ms)</button>"
+    diagram = page[page.index("<h2>Sequence diagram</h2>") : page.index('id="gradient-spectrum"')]
+    assert f'<button type="button" data-view="peak-tr" aria-pressed="false">{label}' in diagram
+    card = page[page.index('id="pns"') : page.index('id="pulse-profiles"')]
+    assert '<button type="button" data-pns-view="full" aria-pressed="true">' in card
+    assert f'<button type="button" data-pns-view="peak-tr" aria-pressed="false">{label}' in card
+    assert "counted from the sequence start in steps of the TR definition" in card
 
 
 def test_report_has_pns_card(default_seq, tmp_path):
@@ -470,6 +553,8 @@ def test_report_has_pns_card(default_seq, tmp_path):
     for label in ("Peak, all axes (%)", "Peak, Gx (%)", "Peak, Gy (%)", "Peak, Gz (%)"):
         assert f"<td>{label}</td>" in card
     assert 'id="pns-diagram"' in card
+    assert "data-pns-view" not in card  # one TR
+    assert 'data-view="peak-tr"' not in page
     assert (
         page.index('id="gradient-spectrum"')
         < page.index('id="pns"')
@@ -477,7 +562,12 @@ def test_report_has_pns_card(default_seq, tmp_path):
     )
 
 
-def test_main_with_gradient_asc_over_the_limit(tmp_path, write_gradient_asc):
+def test_main_with_gradient_asc_over_the_limit(tmp_path, write_gradient_asc, monkeypatch):
+    # One TR keeps the PNS prediction fast; the report_at_tr tests cover whole files.
+    one_tr = replace(spin_echo.VARIANTS["5mm_bw260"], num_averages=1)
+    monkeypatch.setitem(
+        report.SEQUENCES, "vb-spin-echo-5mm-bw260", partial(spin_echo.build_sequence, one_tr)
+    )
     asc = write_gradient_asc(limit_scale=0.1)
     out = tmp_path / "se.report.html"
     # PNS over the limit is reported in the card; it does not change the exit code.
@@ -497,3 +587,80 @@ def test_report_without_gradients_has_no_pns_chart(tmp_path):
     page = out.read_text()
     assert '<p class="muted">No PNS prediction: no gradients.</p>' in page
     assert 'id="pns-diagram"' not in page
+
+
+@pytest.fixture(scope="module", params=["shortest TR", "TR 5 s"])
+def report_at_tr(request):
+    """The report of a whole vb-spin-echo file (10 averages) at the shortest TR and at
+    TR 5 s, with the JSON data that the page's script reads."""
+    params = spin_echo.VARIANTS["5mm_bw260"]
+    if request.param == "shortest TR":
+        params = replace(params, tr=spin_echo.shortest_tr(params))
+    page, errors = report.render_report(spin_echo.build_sequence(params), title=request.param)
+    payload = re.search(
+        r'<script type="application/json" id="seq-data">(.*?)</script>', page, re.DOTALL
+    )
+    return SimpleNamespace(
+        params=params, page=page, errors=errors, data=json.loads(payload.group(1))
+    )
+
+
+def test_report_at_tr_passes_the_timing_check(report_at_tr):
+    assert report_at_tr.params.num_averages == 10
+    assert report_at_tr.errors == []
+    assert "Timing check passed" in report_at_tr.page
+
+
+def test_report_at_tr_plots_the_whole_sequence(report_at_tr):
+    p, data = report_at_tr.params, report_at_tr.data
+    tr_ms = 1e3 * p.tr
+    duration_ms = p.num_averages * tr_ms
+    assert data["duration_ms"] == pytest.approx(duration_ms, abs=1e-3)
+    by_id = {lane["id"]: lane for lane in data["lanes"]}
+    for lane_id in ("rf_mag", "gx", "gy", "gz"):
+        (segment,) = by_id[lane_id]["segments"]
+        assert segment[0][0] == 0
+        assert segment[-1][0] == pytest.approx(duration_ms, abs=1e-3)
+    windows = by_id["adc"]["windows"]
+    assert len(windows) == p.num_averages
+    for k, (start, end) in enumerate(windows):
+        assert k * tr_ms < start < end < (k + 1) * tr_ms
+    full = f"Full sequence (0–{data['duration_ms']:g} ms)</button>"
+    assert f'data-view="full" aria-pressed="false">{full}' in report_at_tr.page
+
+
+def test_report_at_tr_excitations_start_every_tr(report_at_tr):
+    # The TR zoom counts TRs from the TR definition, so it must be the real period.
+    p = report_at_tr.params
+    starts = [
+        b["start_ms"]
+        for b in report_at_tr.data["blocks"]
+        if b["events"].startswith("RF (excitation)")
+    ]
+    expected = [1e3 * k * p.tr for k in range(p.num_averages)]
+    assert starts == pytest.approx(expected, rel=0, abs=1e-3)
+
+
+def test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak(report_at_tr):
+    p, data = report_at_tr.params, report_at_tr.data["pns"]
+    tr_ms = 1e3 * p.tr
+    lo, hi = data["peak_tr_ms"]
+    k = round(lo / tr_ms)
+    assert 0 <= k < p.num_averages
+    assert (lo, hi) == pytest.approx((k * tr_ms, (k + 1) * tr_ms), abs=1e-3)
+    assert lo <= data["peak_time_ms"] <= hi
+    if p.tr == pytest.approx(5.0):
+        assert k == 0  # identical TRs: the first of them
+    for full, zoom in zip(data["lanes"], data["peak_tr_lanes"], strict=True):
+        points = zoom["segments"][0]
+        assert 0 < len(points) <= report._PNS_MAX_POINTS
+        assert all(lo <= t <= hi for t, _ in points)
+        assert max(v for _, v in points) <= max(v for _, v in full["segments"][0]) + 0.01
+    all_axes = data["peak_tr_lanes"][0]["segments"][0]
+    assert max(v for _, v in all_axes) == pytest.approx(data["peak_percent"], abs=0.01)
+
+    page = report_at_tr.page
+    label = f"TR with the highest PNS ({lo:g}–{hi:g} ms)</button>"
+    assert f'data-view="peak-tr" aria-pressed="false">{label}' in page
+    assert f'data-pns-view="peak-tr" aria-pressed="false">{label}' in page
+    assert f"<td>{data['peak_percent']:.1f} at {data['peak_time_ms']:.3f} ms</td>" in page

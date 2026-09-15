@@ -24,8 +24,11 @@ hardware limits. This caps the readout bandwidth at about 426 Hz/pixel, and the
 crushers use 3 cycles so that every version fits TE 20 ms.
 
 `vb-spin-echo` writes one file for each column width (5 mm, 3 mm) and readout
-bandwidth (100, 260, 400 Hz/pixel), all at TE 20 ms. `vb-spin-echo-bandwidths`
-prints the readout bandwidths that fit, with the shortest TE for each.
+bandwidth (100, 260, 400 Hz/pixel), all at TE 20 ms and TR 5 s with 10 averages.
+Each average is one TR. The block with the ADC of average i sets the AVG
+counter to i (0-based), so the raw data header of each ADC gives its average.
+`shortest_tr` gives the shortest TR. `vb-spin-echo-bandwidths` prints the readout
+bandwidths that fit, with the shortest TE for each.
 
 The column is positioned on the scanner UI. Gradients are in logical
 coordinates (x = readout, y = phase encode, z = slice) and the RF pulses and
@@ -80,7 +83,7 @@ def design_system() -> pp.Opts:
 @dataclass(frozen=True)
 class SpinEchoParams:
     te: float = 20e-3  # s
-    tr: float = 500e-3  # s
+    tr: float = 5.0  # s
     slice_thickness: float = 5e-3  # m, both pulses: the column width along y and z
     rf_duration: float = 6e-3  # s, both pulses
     time_bw_product: float = 6.0  # both pulses
@@ -89,7 +92,7 @@ class SpinEchoParams:
     readout_matrix: int = 256  # pixels: 0.5 mm at 128 mm
     readout_oversampling: int = 2  # ADC samples for each pixel
     bandwidth_per_pixel: float = 260.0  # Hz, 1 / ADC duration
-    num_repetitions: int = 1
+    num_averages: int = 10  # one TR each; the AVG counter of each ADC gives its average
 
 
 # The versions to compare on the scanner. `main` writes one
@@ -239,13 +242,12 @@ def _shortest_te(column: tuple, readout: tuple, system: pp.Opts) -> float:
     return _ceil_to_raster(2 * max(_echo_halves(column, readout)), 2 * system.block_duration_raster)
 
 
-def build_sequence(
-    params: SpinEchoParams | None = None, system: pp.Opts | None = None
-) -> pp.Sequence:
-    params = params or SpinEchoParams()
-    system = system or design_system()
-    seq = pp.Sequence(system)
+def _repetition_blocks(params: SpinEchoParams, system: pp.Opts) -> list[tuple]:
+    """The blocks of one TR, from the excitation to the end of the readout, without the
+    delay that fills the TR. The readout block is last.
 
+    Raises ValueError when TE is too short for these settings.
+    """
     column = _column_events(params, system)
     rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher = column
     readout = _readout_events(params, system)
@@ -274,11 +276,35 @@ def build_sequence(
         (pp.make_delay(delay_before_readout),) if delay_before_readout > 0 else None,
         (gx, adc),
     ]
-    blocks = [b for b in blocks if b is not None]
+    return [b for b in blocks if b is not None]
+
+
+def shortest_tr(params: SpinEchoParams | None = None, system: pp.Opts | None = None) -> float:
+    """Shortest TR (s) for these settings: each TR ends with its readout, with no delay."""
+    params = params or SpinEchoParams()
+    system = system or design_system()
+    duration = sum(pp.calc_duration(*b) for b in _repetition_blocks(params, system))
+    return _ceil_to_raster(duration, system.block_duration_raster)
+
+
+def build_sequence(
+    params: SpinEchoParams | None = None, system: pp.Opts | None = None
+) -> pp.Sequence:
+    params = params or SpinEchoParams()
+    system = system or design_system()
+    seq = pp.Sequence(system)
+
+    blocks = _repetition_blocks(params, system)
+    _, adc = blocks[-1]
+    raster = system.block_duration_raster
     repetition_duration = sum(pp.calc_duration(*b) for b in blocks)
+    if params.tr < repetition_duration - 1e-9:
+        shortest = _ceil_to_raster(repetition_duration, raster)
+        raise ValueError(
+            f"TR {params.tr * 1e3:g} ms is shorter than one repetition; the shortest is "
+            f"{shortest * 1e3:g} ms"
+        )
     tr_fill = _round_to_raster(params.tr - repetition_duration, raster)
-    if tr_fill < 0:
-        raise ValueError(f"TR {params.tr * 1e3:g} ms is shorter than one repetition")
     if tr_fill > 0:
         blocks.append((pp.make_delay(tr_fill),))
 
@@ -287,9 +313,12 @@ def build_sequence(
     ui_positioning = [
         pp.make_label(label=flag, type="SET", value=False) for flag in UI_POSITIONING_FLAGS
     ]
-    for rep in range(params.num_repetitions):
+    for avg in range(params.num_averages):
         for i, block in enumerate(blocks):
-            labels = ui_positioning if rep == 0 and i == 0 else []
+            labels = ui_positioning if avg == 0 and i == 0 else []
+            if any(getattr(event, "type", None) == "adc" for event in block):
+                # Labels in a block apply before its ADC.
+                labels = [*labels, pp.make_label(label="AVG", type="SET", value=avg)]
             seq.add_block(*block, *labels)
 
     seq.set_definition("Name", f"vb_spin_echo_{variant_name(params)}")
