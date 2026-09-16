@@ -14,5 +14,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - name: scripts/check in the devShell
-        run: nix develop --command scripts/check
+      - name: scripts/check in the CI devShell
+        run: nix develop .#ci --command scripts/check

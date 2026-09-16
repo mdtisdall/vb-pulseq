@@ -13,20 +13,12 @@
         "x86_64-linux"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-    in
-    {
-      devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShellNoCC (
+      # Attributes shared by every devShell for this project.
+      mkDevShell =
+        pkgs: packages:
+        pkgs.mkShellNoCC (
           {
-            packages = [
-              pkgs.python312
-              pkgs.uv
-              pkgs.gh
-              pkgs.git
-              pkgs.jq
-              pkgs.nodejs
-              pkgs.shellcheck
-            ];
+            inherit packages;
             # uv builds the venv on the Nix python and never downloads one.
             UV_PYTHON = "${pkgs.python312}/bin/python3";
             UV_PYTHON_DOWNLOADS = "never";
@@ -40,6 +32,25 @@
             ];
           }
         );
+    in
+    {
+      devShells = forAllSystems (pkgs: {
+        default = mkDevShell pkgs [
+          pkgs.python312
+          pkgs.uv
+          pkgs.gh
+          pkgs.git
+          pkgs.jq
+          pkgs.nodejs
+          pkgs.shellcheck
+        ];
+        # A smaller shell for CI: only the tools that scripts/check needs.
+        ci = mkDevShell pkgs [
+          pkgs.python312
+          pkgs.uv
+          pkgs.nodejs
+          pkgs.shellcheck
+        ];
       });
     };
 }
