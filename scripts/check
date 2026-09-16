@@ -26,6 +26,15 @@ else
 fi
 
 echo
+echo "# node"
+js_tests=(tests/js/test_*.js)
+if [ ! -e "${js_tests[0]}" ]; then
+  echo "error  no JavaScript tests: tests/js/test_*.js matches no file"
+  exit 1
+fi
+node --test "${js_tests[@]}"
+
+echo
 echo "# shellcheck"
 shellcheck --severity=warning scripts/check scripts/refactor-outputs .claude/hooks/block-main-writes.sh
 echo "ok    shellcheck"

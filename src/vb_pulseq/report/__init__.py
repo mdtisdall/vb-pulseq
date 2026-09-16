@@ -43,7 +43,9 @@ SEQUENCES: dict[str, Callable[[], pp.Sequence]] = {
 _REPORT_ASSETS = importlib.resources.files("vb_pulseq.report").joinpath("assets")
 _TEMPLATE = _REPORT_ASSETS.joinpath("template.html").read_text(encoding="utf-8")
 _CSS = _REPORT_ASSETS.joinpath("report.css").read_text(encoding="utf-8")
-_SCRIPT = _REPORT_ASSETS.joinpath("report.js").read_text(encoding="utf-8")
+_CHART_MATH = _REPORT_ASSETS.joinpath("chart_math.js").read_text(encoding="utf-8")
+_REPORT_JS = _REPORT_ASSETS.joinpath("report.js").read_text(encoding="utf-8")
+_SCRIPT = _CHART_MATH + "\n" + _REPORT_JS
 
 _PLACEHOLDER_RE = re.compile(r"__[A-Z_]+__")
 
