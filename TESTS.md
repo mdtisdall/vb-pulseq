@@ -2541,15 +2541,17 @@ PNS chart element.
 #### Whole-file reports (used by the last four tests)
 
 The report of the whole 5 mm, 260 Hz/pixel file (10 averages), made twice: at
-the shortest TR and at TR 5 s. Each of the last four tests runs for both. The
-tests read the JSON data from the page.
+the shortest TR and at TR 150 ms. Each of the last four tests runs for both.
+The tests read the JSON data from the page.
 
-The PNS prediction runs over the whole file, so these tests are slow (about
-30 s for the report at TR 5 s).
+At TR 150 ms, as at the 5 s TR of the written files, each TR ends with a delay
+block. At the shortest TR, each TR ends with its readout. The PNS prediction
+runs over the whole file, so its time grows with the file duration: TR 150 ms
+(1.5 s) is used instead of TR 5 s (50 s), which took about 30 s.
 
 #### `test_report_at_tr_passes_the_timing_check`
 
-**Checks:** The report of the whole file, at the shortest TR and at TR 5 s,
+**Checks:** The report of the whole file, at the shortest TR and at TR 150 ms,
 has no timing errors and says that the timing check passed.
 
 **How:** The test checks that there are 10 averages, that no timing errors
@@ -2596,14 +2598,14 @@ and the peak.
 
 **How:** The test takes the zoom range and finds its TR number k. k must be
 from 0 to 9, and the range must be k × TR to (k + 1) × TR within 1 µs. The
-peak time must be inside the range. At TR 5 s, k must be 0. The test takes the
-points of the all-axes lane that fall inside the range, and checks that their
-highest value is the peak within 0.01 %. The page must have the diagram and
+peak time must be inside the range. At TR 150 ms, k must be 0. The test takes
+the points of the all-axes lane that fall inside the range, and checks that
+their highest value is the peak within 0.01 %. The page must have the diagram and
 PNS zoom buttons with the range, and a cell with the peak and its time.
 
 **Assumptions:**
 
-- At TR 5 s, the PNS response ends long before the next TR, so the TRs are
+- At TR 150 ms, the PNS response ends long before the next TR, so the TRs are
   identical except for rounding. The peak tolerance (section 3.9) then puts
   the peak in the first TR.
 - At the shortest TR, the PNS response can build up over TRs, so the peak can

@@ -603,13 +603,17 @@ def test_report_without_gradients_has_no_pns_chart(tmp_path):
     assert 'id="pns-diagram"' not in page
 
 
-@pytest.fixture(scope="module", params=["shortest TR", "TR 5 s"])
+@pytest.fixture(scope="module", params=["shortest TR", "TR 150 ms"])
 def report_at_tr(request):
     """The report of a whole vb-spin-echo file (10 averages) at the shortest TR and at
-    TR 5 s, with the JSON data that the page's script reads."""
+    TR 150 ms, with the JSON data that the page's script reads. At 150 ms each TR ends
+    with a delay block, as at the 5 s TR of the written files, but the PNS prediction
+    over the whole file is much faster."""
     params = spin_echo.VARIANTS["5mm_bw260"]
     if request.param == "shortest TR":
         params = replace(params, tr_s=spin_echo.shortest_tr(params))
+    else:
+        params = replace(params, tr_s=150e-3)
     page, errors = report.render_report(spin_echo.build_sequence(params), title=request.param)
     payload = re.search(
         r'<script type="application/json" id="seq-data">(.*?)</script>', page, re.DOTALL
@@ -663,7 +667,7 @@ def test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak(report_at_tr):
     assert 0 <= k < p.num_averages
     assert (lo, hi) == pytest.approx((k * tr_ms, (k + 1) * tr_ms), abs=1e-3)
     assert lo <= data["peak_time_ms"] <= hi
-    if p.tr_s == pytest.approx(5.0):
+    if p.tr_s == pytest.approx(150e-3):
         assert k == 0  # identical TRs: the first of them
     all_axes = data["lanes"][0]["segments"][0]
     in_window = [v for t, v in all_axes if lo <= t <= hi]
