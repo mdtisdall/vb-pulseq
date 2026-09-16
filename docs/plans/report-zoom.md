@@ -26,7 +26,7 @@ resolution, so that a zoomed PNS chart shows the real samples.
 | View | The x range that a line chart shows, as `[lo, hi]` in data units (ms, Hz or mm). |
 | Extent | The largest view of a line chart. A zoom out or a pan does not go past the extent. |
 | Initial view | The view when the page opens. Reset goes back to it. |
-| Anchor | The x value of the last crosshair position in a chart. |
+| Anchor | The x value of the zoom marker in a chart: a dashed line that a click in the plot puts down, and that the arrow keys move. Changed in review of PR #49. Before, it was the last crosshair position. |
 
 ## Measurements
 
@@ -58,18 +58,19 @@ user can change them in the review of this plan.
 | D1 | Which charts get zoom and pan? | All four line charts. The column cross-section does not. |
 | D2 | Pan? | Yes. Shift+drag in the plot, and horizontal scroll (trackpad or wheel). |
 | D3 | PNS resolution? | Put every PNS sample above 0.01 % into the page (proposal b). Remove the separate peak-TR lanes. |
-| D4 | Fixed zoom steps? | ×2 and ×10 to zoom in. ×0.5 and ×0.1 to zoom out. |
-| D5 | Centre of a fixed zoom? | The anchor, if it is in the view. If not, the centre of the view. |
+| D4 | Fixed zoom steps? | ×2 and ×10 to zoom in. ×0.5 and ×0.1 to zoom out. The buttons are in order from the largest factor to the smallest: ×10, ×2, ×0.5, ×0.1, Reset (user, in review of PR #49). |
+| D5 | Centre of a fixed zoom? | The anchor, if it is in the view. If not, the centre of the view. In review of PR #49 the user expected a visible mark: the anchor is now a dashed marker that a click puts down. Hover moves only the crosshair. |
 | D6 | Tests for the page script? | Node.js unit tests (`node:test`) for pure functions, run by `scripts/check`. |
 | D7 | Where is this plan? | `docs/plans/report-zoom.md` on branch `docs/report-zoom-plan`. |
 | D8 | What does Reset do? | Reset goes to the initial view. For the sequence diagram, that is the first-ADC window. |
 | D9 | Smallest view width? | Sequence diagram 0.01 ms. PNS 0.1 ms. Spectrum 50 Hz. Pulse profile: the extent width divided by 80 (about 20 points). |
 | D10 | Largest number of PNS points in a lane? | 100,000. The largest measured lane has 40,366. Above the limit, the lane draws the maximum of each run of samples. |
-| D11 | Keyboard? | With the chart focused: `+` or `=` zooms ×2, `-` zooms ×0.5, `0` resets. The arrow keys move the crosshair, as now. |
-| D12 | Keyboard pan? | No (not in D2). To pan with the keyboard, zoom out, move the crosshair, then zoom in on the anchor. |
+| D11 | Keyboard? | With the chart focused: `+` or `=` zooms ×2, `-` zooms ×0.5, `0` resets. The arrow keys move the zoom marker, and the crosshair with it. |
+| D12 | Keyboard pan? | No (not in D2). To pan with the keyboard, zoom out, move the marker with the arrow keys, then zoom in on it. |
 | D13 | Touch? | A one-finger horizontal drag zooms. Touch has no Shift key, so touch has no pan. Vertical touch scroll moves the page. |
 | D14 | Vertical scroll on a chart? | The page scrolls, as now. Only horizontal scroll pans. |
 | D15 | Zoom and pan markup? | Python writes the buttons, as it writes the existing view buttons. `report.js` connects them. |
+| D16 | Where are the zoom buttons? | On a row above the plot, small and right-aligned to the right edge of the plot, so they do not share the left side with the preset and scale buttons (user, in review of PR #49). |
 
 ## Rules for all phases
 
@@ -359,7 +360,14 @@ Owns: `TESTS.md`.
 
 ## Phase 4: zoom and pan (`feature/chart-zoom-pan`)
 
-Status: started on 2026-09-16 at `b345e6b`.
+Status: in review in PR #49. Changes after the first review, on the same branch:
+
+- The buttons are in the order ×10, ×2, ×0.5, ×0.1, Reset (D4).
+- The buttons are small and right-aligned above the plot (D16).
+- A click puts a dashed zoom marker, and the fixed zooms centre on it (D5, D11). Before, the zoom centre was the last hover position. It was not visible after the pointer left the chart, and with the buttons at the right it was usually near the right edge.
+- The main agent changed Task 4.3: a drag that ends back within 4 px of its start does not zoom.
+
+The main agent checked the interaction in the Browser pane (Chromium). Safari, Firefox, a real trackpad and touch are for the user to check.
 
 Goal: each line chart has drag to zoom, fixed zoom buttons, Reset, Shift+drag
 pan and horizontal scroll pan (D1, D2, D4, D5, D8–D15).
@@ -401,7 +409,7 @@ Owns: `src/vb_pulseq/report/markup.py`, `src/vb_pulseq/report/assets/template.ht
    - `test_report_has_zoom_controls_on_each_line_chart`: for the default vb-spin-echo, the page has the text of `_zoom_controls(id)` one time for `diagram`, `spectrum-diagram`, `pns-diagram` and each `pulse-diagram-<i>`. Each group is directly before its chart div. The column cross-section card has no `data-zoom-for`.
 2. Add `_zoom_controls(svg_id: str) -> str` to `markup.py`. It returns this HTML, on one line, with `{svg_id}` escaped:
    ```html
-   <div class="controls" role="group" aria-label="Zoom" data-zoom-for="{svg_id}"><button type="button" data-zoom="2" aria-label="Zoom in 2 times">×2</button><button type="button" data-zoom="10" aria-label="Zoom in 10 times">×10</button><button type="button" data-zoom="0.5" aria-label="Zoom out 2 times">×0.5</button><button type="button" data-zoom="0.1" aria-label="Zoom out 10 times">×0.1</button><button type="button" data-zoom="reset">Reset</button></div>
+   <div class="controls" role="group" aria-label="Zoom" data-zoom-for="{svg_id}"><button type="button" data-zoom="10" aria-label="Zoom in 10 times">×10</button><button type="button" data-zoom="2" aria-label="Zoom in 2 times">×2</button><button type="button" data-zoom="0.5" aria-label="Zoom out 2 times">×0.5</button><button type="button" data-zoom="0.1" aria-label="Zoom out 10 times">×0.1</button><button type="button" data-zoom="reset">Reset</button></div>
    ```
 3. Put the group directly before the `<div class="chart" ...>` of each line chart:
    - `template.html`: after the time window group of the sequence diagram, write the HTML of subtask 2 with `diagram` as the id. Do not add a placeholder. The second test checks that this text is the same as `_zoom_controls("diagram")`.
@@ -425,7 +433,7 @@ Owns: `src/vb_pulseq/report/assets/report.js`, `src/vb_pulseq/report/assets/repo
    - `onViewChange(view, isInitial)`: called after each view change that the chart makes itself.
    - `xDomain` stays the initial view.
 2. Put all pointer and wheel listeners on the `svg` element, not on the hit rectangle. `render` replaces the hit rectangle, and a replaced element loses pointer capture.
-3. Keep `anchor`. Set it on each crosshair move from the pointer or the arrow keys. Clear it on Escape, Reset, a preset button, and a drag zoom. Do not clear it on pointer leave or blur.
+3. Keep `anchor`. Set it on a click in the plot (a pointer up without a drag) and on the arrow keys. Show it as a dashed line (class `anchor`) when it is in the view. Clear it on Escape, Reset, a preset button, and a drag zoom. Do not clear it on pointer leave or blur. Hover moves only the crosshair. (Changed in review of PR #49. The first version set it on each crosshair move.)
 4. Drag to zoom:
    - Start on `pointerdown` with button 0, without Shift, inside the plot area. Call `setPointerCapture`.
    - After 4 CSS px of horizontal movement, show a selection rectangle (class `select`). Do not call `render` during the drag.
@@ -449,6 +457,8 @@ Owns: `src/vb_pulseq/report/assets/report.js`, `src/vb_pulseq/report/assets/repo
     - Pulse profiles: `minSpan` equal to the extent width divided by 80.
 11. `report.css`:
     - `.chart .select`: fill `var(--ink)` at opacity 0.08, stroke `var(--ink-2)`.
+    - `.chart .anchor`: stroke `var(--ink)`, dashed (added in review of PR #49).
+    - `.controls[data-zoom-for]`: small buttons, right-aligned to the plot's right edge (added in review of PR #49).
     - `touch-action: pan-y` on each line chart svg (D13).
     - `cursor: grabbing` on the svg during a pan.
 12. Do not change `columnChart`.
@@ -461,7 +471,7 @@ Owns: `TESTS.md`, `README.md`.
 
 1. Add a 3.11 entry for each test from Task 4.1.
 2. Add a 3.10 entry for each test from Task 4.2.
-3. In `README.md`, "Review report": add one short paragraph. Say that each line chart zooms by drag and with the ×2, ×10, ×0.5 and ×0.1 buttons, and pans by Shift+drag or sideways scroll. Say that Reset goes back to the first view.
+3. In `README.md`, "Review report": add one short paragraph. Say that each line chart zooms by drag and with the ×10, ×2, ×0.5 and ×0.1 buttons, and pans by Shift+drag or sideways scroll. Say that Reset goes back to the first view.
 4. In the PNS paragraph of `README.md`, say that the PNS lanes have the samples at full resolution, up to 100,000 points for each lane.
 
 ### Task 4.5: review, checks and browser check (M)
