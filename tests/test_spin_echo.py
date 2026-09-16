@@ -4,7 +4,7 @@ import numpy as np
 import pypulseq as pp
 import pytest
 
-from vb_pulseq import moments
+from vb_pulseq import moments, seq_utils
 from vb_pulseq import spin_echo as se
 from vb_pulseq.column import column_cross_section
 from vb_pulseq.profile_metrics import phase_peak_to_peak
@@ -160,11 +160,15 @@ def test_bandwidth_per_pixel(seq, params):
 
 
 def test_readout_prephaser_is_before_the_refocusing_pulse(seq):
-    rephaser = seq.get_block(2)
+    rephaser = next(
+        b
+        for b in _blocks(seq)
+        if b.rf is None and b.adc is None and b.gz is not None and b.gx is not None
+    )
     assert rephaser.rf is None and rephaser.gz is not None and rephaser.gx is not None
     # The readout area from the block start to sample N/2.
     gx, adc = _readout_block(seq).gx, _readout_block(seq).adc
-    echo_time = adc.delay + (se.echo_sample(adc.num_samples) + 0.5) * adc.dwell
+    echo_time = seq_utils.sample_time(adc, se.echo_sample(adc.num_samples))
     assert rephaser.gx.area == pytest.approx(gx.amplitude * (echo_time - gx.rise_time / 2))
 
 
@@ -205,10 +209,14 @@ def test_slice_rephaser_leaves_little_residual_phase(seq, params):
     # rephaser. A sigpy "ex" pulse without cancel_alpha_phs has a minimum-phase
     # alpha, which leaves about 0.7 rad across the slice.
     x = np.linspace(-2, 2, 401) * params.slice_thickness
-    ex = seq.get_block(1)
-    a, b = cayley_klein(ex.rf.signal, ex.rf.t[1] - ex.rf.t[0], ex.gz.amplitude, x)
+    ex_id, ex_bt = next(
+        (bt.block_id, bt.block)
+        for bt in seq_utils.iter_blocks(seq)
+        if bt.block.rf is not None and bt.block.rf.use == "excitation"
+    )
+    a, b = cayley_klein(ex_bt.rf.signal, ex_bt.rf.t[1] - ex_bt.rf.t[0], ex_bt.gz.amplitude, x)
     mxy, _ = magnetization(a, b)
-    rephased = precess(mxy, rephaser_area(seq, 1, "z"), x)
+    rephased = precess(mxy, rephaser_area(seq, ex_id, "z"), x)
     residual = phase_peak_to_peak(x, rephased, params.slice_thickness)
     assert residual < 0.2, f"{residual:.3f} rad"
 
@@ -312,7 +320,7 @@ def test_fov_definition(seq, params):
 
 
 def test_ui_positioning_is_enabled_from_the_first_block(seq):
-    first = seq.get_block(1)
+    first = next(seq_utils.iter_blocks(seq)).block
     assert {lab.label: lab.value for lab in first.label.values()} == {
         flag: 0 for flag in se.UI_POSITIONING_FLAGS
     }
