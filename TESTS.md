@@ -117,32 +117,60 @@ the hook `.claude/hooks/block-main-writes.sh`, at severity warning and above.
 
 ### TESTS.md coverage
 
-**Checks:** TESTS.md has exactly one entry for each test that pytest collects,
-in the section of that test's file, and no entry for a test that does not
-exist.
+**Checks:** TESTS.md has exactly one entry for each test that pytest collects
+and for each JavaScript test in `tests/js/`, in the section of that test's
+file, and no entry for a test that does not exist.
 
 **How:** pytest lists the tests that it collects, without running them. Each
-test is identified by its file name and its function name. A parametrized
-test is one test. The check reads TESTS.md and takes each level-4 heading
-that is a test name in backticks as an entry. The entry belongs to the test
-file named in the nearest level-3 heading above it. The check then reports:
+pytest test is identified by its file name and its function name. A
+parametrized test is one test. For each file that matches
+`tests/js/test_*.js`, the check reads the file's text and takes each line
+that starts with `test("test_` followed by word characters and a closing
+quote as one JavaScript test, identified by its file name and its test name.
+It does this by reading the file's text, without running Node.js. The check
+reads TESTS.md and takes each level-4 heading that is a test name in
+backticks as an entry. The entry belongs to the test file named in the
+nearest level-3 heading above it. The check then reports:
 
-- each collected test with no entry in its file's section;
-- each entry for a test that pytest does not collect in that file;
+- each pytest test or JavaScript test with no entry in its file's section;
+- each entry for a test that does not exist in that file;
 - each test with more than one entry;
-- each entry that is not under a test file's heading.
+- each entry that is not under a test file's heading;
+- each line in a JavaScript test file that starts with `test(` but is not in
+  that form, for example a test name with a hyphen, or a template string;
+- each JavaScript test name that is in one file more than once.
 
-It fails if it reports anything, or if pytest cannot collect the tests.
+It fails if it reports anything, if pytest cannot collect the tests, or if a
+JavaScript test file and a pytest test file have the same name.
 
 **Assumptions:**
 
 - Test files are identified by file name only, without the directory. The
-  check fails if two test files have the same name.
+  check fails if two test files have the same name, in pytest, in the
+  JavaScript tests, or between the two.
 - The check looks only at the headings. It does not check that an entry has
   its Checks, How and Assumptions parts, or that the text is still correct
   after a test changes.
 - A level-4 heading that is not a test name in backticks (for example a
   description of shared test sequences) is not an entry and is ignored.
+- A JavaScript test written in another form, for example inside `describe`,
+  or indented, is not found by the check. It has no entry, and the check
+  does not report it as missing.
+
+### JavaScript unit tests
+
+**Checks:** The JavaScript unit tests in `tests/js/` pass.
+
+**How:** `scripts/check` runs `node --test` on every file that matches
+`tests/js/test_*.js`, with the Node.js version from the Nix devShell. It
+fails when the pattern matches no file, or when a test fails.
+
+**Assumptions:**
+
+- Only the pure functions in `chart_math.js` are tested. `report.js` and the
+  page are not run.
+- The Node.js version is the one from the Nix devShell. No other version is
+  tested.
 
 ---
 
@@ -1973,7 +2001,8 @@ whole file (10 averages).
 - The tests read the HTML as text and search for exact strings, or cut the
   page between two known strings to find a card. A change to the wording or
   the markup can fail a test when the report is still correct.
-- The page's script is not run. No test checks that the charts draw, that the
+- pytest does not run the page's script. Section 3.11 tests the pure chart
+  functions in Node.js. No test checks that the charts draw, that the
   buttons work, or how the page looks in a browser.
 - The numbers in the report come from the analysis modules of sections
   3.1–3.9. These tests check that the numbers get to the page, not that they
@@ -2542,3 +2571,128 @@ and a cell with the peak and its time.
   the peak in the first TR.
 - At the shortest TR, the PNS response can build up over TRs, so the peak can
   be in any TR. The test does not expect a specific TR there.
+
+### 3.11 Chart math (`test_chart_math.js`)
+
+`chart_math.js` has the pure functions that the report page's charts use:
+`fmt` formats a number for display, `niceTicks` chooses the tick values for
+an axis, and `valueAt` reads a lane's value at a given time. `seq-report`
+puts `chart_math.js` before `report.js` in the page's one script element, and
+`report.js` calls these functions to draw the charts.
+
+The tests load `chart_math.js` directly, with Node's `require`. They use
+`node:test` and `node:assert/strict`. They do not load `report.js` or the
+page, and they do not use a browser or a DOM.
+
+**Assumptions for the whole file:**
+
+- The functions take only plain values as arguments and return only plain
+  values. Nothing in a test depends on the page or the DOM.
+- The expected values are the results of the functions as they were in
+  `report.js` before they moved to `chart_math.js`. The tests keep that
+  behavior. They do not show that the behavior is correct for the charts.
+
+#### `test_nice_ticks_step_is_1_2_or_5_times_power_of_ten`
+
+**Checks:** `niceTicks` chooses a step that is 1, 2 or 5 times a power of
+ten, and lists the tick values at that step.
+
+**How:** The test calls `niceTicks` three times, each with 8 as the target
+number of ticks. For the range 0 to 8, the step is 1 and the result is 0, 1,
+2, 3, 4, 5, 6, 7, 8. For the range 0 to 100, the step is 20 and the result is
+0, 20, 40, 60, 80, 100. For the range 0 to 24, the step is 5 and the result
+is 0, 5, 10, 15, 20.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_nice_ticks_starts_at_first_multiple_at_or_above_lo`
+
+**Checks:** `niceTicks` starts its list at the first multiple of the step at
+or above the low end of the range, and stops at or below the high end.
+
+**How:** The test calls `niceTicks(3, 24, 8)`. The step is 5. The first
+multiple of 5 at or above 3 is 5, and the last multiple of 5 at or below 24
+is 20. The result must be 5, 10, 15, 20.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_value_at_interpolates_linearly_within_a_segment`
+
+**Checks:** `valueAt` interpolates linearly between the two points of a
+segment.
+
+**How:** The test makes a lane with one segment from the point (0, 0) to the
+point (10, 100). At t = 5, halfway between the two points, `valueAt` must
+return 50.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_value_at_gate_lane_is_on_inside_window_and_off_outside`
+
+**Checks:** For a gate lane, `valueAt` gives "on" inside one of its windows
+and "off" outside every window.
+
+**How:** The test makes a gate lane with one window from t = 2 to t = 5. At
+t = 3, inside the window, `valueAt` must return "on". At t = 7, outside the
+window, it must return "off".
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_value_at_returns_lane_fill_outside_all_segments`
+
+**Checks:** Outside every segment, `valueAt` returns the lane's fill value,
+whether the fill is null or a number.
+
+**How:** The test makes two lanes with the same one segment, from the point
+(0, 0) to the point (10, 100): one with a fill of null and one with a fill
+of 42. At t = 20, after the end of the segment, `valueAt` on the first lane
+must return null. At t = -5, before the start of the segment, `valueAt` on
+the second lane must return 42.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_fmt_rounds_to_three_significant_figures`
+
+**Checks:** `fmt` rounds a number to three significant figures.
+
+**How:** The test calls `fmt(1234.5)` and checks that the result is "1230".
+It calls `fmt(0.012345)` and checks that the result is "0.0123".
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_fmt_gives_zero_for_magnitudes_below_5e_minus_4`
+
+**Checks:** `fmt` gives "0" for a value whose magnitude is below 5 × 10⁻⁴,
+whether the value is positive or negative.
+
+**How:** The test calls `fmt(0.0001)` and `fmt(-0.0001)`, and checks that
+each result is "0".
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_fmt_uses_unicode_minus_sign_for_negative_numbers`
+
+**Checks:** `fmt` writes a negative number with the Unicode minus sign, not a
+hyphen.
+
+**How:** The test calls `fmt(-12.345)` and checks that the result is
+"−12.3", with the Unicode minus sign (U+2212).
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_fmt_uses_em_dash_for_null_or_undefined`
+
+**Checks:** `fmt` gives an em dash for both null and undefined.
+
+**How:** The test calls `fmt(null)` and `fmt(undefined)`, and checks that
+each result is the em dash character "—" (U+2014).
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_fmt_returns_strings_unchanged`
+
+**Checks:** `fmt` returns a string value unchanged.
+
+**How:** The test calls `fmt("abc")` and checks that the result is "abc".
+
+**Assumptions:** None beyond the file's assumptions.

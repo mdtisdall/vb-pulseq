@@ -24,6 +24,7 @@
               pkgs.gh
               pkgs.git
               pkgs.jq
+              pkgs.nodejs
               pkgs.shellcheck
             ];
             # uv builds the venv on the Nix python and never downloads one.
