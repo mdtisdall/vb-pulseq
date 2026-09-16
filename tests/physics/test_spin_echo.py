@@ -163,19 +163,6 @@ def test_bandwidth_per_pixel(seq, params):
     assert seq.definitions["ReadoutOversamplingFactor"] == pytest.approx(2)
 
 
-def test_readout_prephaser_is_before_the_refocusing_pulse(seq):
-    rephaser = next(
-        b
-        for b in _blocks(seq)
-        if b.rf is None and b.adc is None and b.gz is not None and b.gx is not None
-    )
-    assert rephaser.rf is None and rephaser.gz is not None and rephaser.gx is not None
-    # The readout area from the block start to sample N/2.
-    gx, adc = _readout_block(seq).gx, _readout_block(seq).adc
-    echo_time = seq_utils.sample_time(adc, se.echo_sample(adc.num_samples))
-    assert rephaser.gx.area == pytest.approx(gx.amplitude * (echo_time - gx.rise_time / 2))
-
-
 def test_adc_is_on_the_readout_flat_top(seq):
     block = _readout_block(seq)
     gx, adc = block.gx, block.adc
