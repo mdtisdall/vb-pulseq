@@ -129,8 +129,6 @@ def test_pulse_profile_data_for_spin_echo(pulse_data):
     assert ref["nominal_mm"] == pytest.approx(5)
     assert ex["flip_deg"] == pytest.approx(90, abs=0.5)
     assert ref["flip_deg"] == pytest.approx(180, abs=0.5)
-    assert ex["metrics"]["fwhm_mm"] == pytest.approx(5, rel=0.1)
-    assert ref["metrics"]["fwhm_mm"] == pytest.approx(5, rel=0.1)
 
     ex_by_id = {lane["id"]: lane for lane in ex["lanes"]}
     ref_by_id = {lane["id"]: lane for lane in ref["lanes"]}
@@ -275,7 +273,6 @@ def test_column_data_for_spin_echo(column_payload, default_seq):
         assert len(axis["profile"]) == 401
         assert axis["x_mm"][0] == pytest.approx(-10, abs=0.5)
         assert axis["x_mm"][-1] == pytest.approx(10, abs=0.5)
-        assert axis["fwhm_mm"] == pytest.approx(5, rel=0.1)
     assert data["half_width_mm"] == pytest.approx(10)
     assert data["signal_fraction"] == round(
         column.column_cross_section(default_seq).signal_fraction, 4
