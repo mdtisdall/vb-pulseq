@@ -21,6 +21,8 @@ this project:
 - Default branch: `main`. Merge method: squash.
 - Checks, before each PR (CI runs the same checks):
   `nix develop --command scripts/check`
+- `TESTS.md` describes each CI check. A PR that adds, removes or changes a
+  test updates `TESTS.md` too.
 - Worktrees: one for each task, in `.worktrees/<short-name>` of the main
   checkout (git-ignored), made with the `start-task` skill. Do not create a
   worktree outside the project directory, inside another worktree, or with a

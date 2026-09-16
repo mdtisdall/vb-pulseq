@@ -1,0 +1,2501 @@
+# Tests
+
+This file describes each check that CI runs. CI runs `scripts/check` in the Nix
+devShell on every pull request and on every push to `main`. Run the same
+checks locally with:
+
+```bash
+nix develop --command scripts/check
+```
+
+Each check below has:
+
+- **Checks:** one statement of what the check makes sure of.
+- **How:** the logic of the check, in words.
+- **Assumptions:** what the check takes as true without testing it, and what
+  it does not cover. A check can pass while one of its assumptions is false.
+
+When you add, remove or change a test, update this file in the same pull
+request.
+
+Terms used below:
+
+- **W** is the column width: the nominal slice thickness of both RF pulses
+  (5 mm or 3 mm).
+- **TBW** is the time-bandwidth product of the RF pulses (6).
+- **N** is the number of ADC samples in one readout (512).
+- **Cycles across the column width** is a gradient moment (1/m) multiplied by
+  W. One cycle is a phase change of 2π across the column.
+- **Version** is one of the six vb-spin-echo sequences: column width 5 mm or
+  3 mm, and readout bandwidth 100, 260 or 400 Hz/pixel.
+- **Design limits** are the gradient limits that vb-spin-echo is built with,
+  20 mT/m and 50 T/m/s. The **Prisma limits** are 32 mT/m and 130 T/m/s. Both
+  use the same Siemens 3T timing: RF dead time 100 µs, RF ringdown 100 µs, ADC
+  dead time 10 µs, B0 2.89 T.
+
+Contents:
+
+1. [Static checks](#1-static-checks)
+2. [Physics tests](#2-physics-tests): the vb-spin-echo sequence and the
+   bandwidth tool
+3. [Tool tests](#3-tool-tests): the analysis modules and the `seq-report`
+   HTML report
+
+---
+
+## 1. Static checks
+
+### Dependency install
+
+**Checks:** The locked dependencies install.
+
+**How:** uv installs the project and its dependencies at the exact versions in
+`uv.lock`, into the project environment. Every later step uses this
+environment.
+
+**Assumptions:**
+
+- The install uses `--frozen`, which reads `uv.lock` and does not compare it to
+  `pyproject.toml`. CI does not fail when `pyproject.toml` has a dependency
+  change that is not in `uv.lock`.
+- The Python version is the one from the Nix devShell (3.12). No other version
+  is tested.
+
+### Lint
+
+**Checks:** The Python code has no errors that ruff's default rules find.
+
+**How:** ruff checks every Python file in the repository.
+
+**Assumptions:**
+
+- The project does not select rules, so only ruff's default rule set applies:
+  syntax errors, undefined names, unused imports and variables, and a small
+  set of pycodestyle errors. Style and complexity rules are off.
+
+### Format
+
+**Checks:** The Python code is formatted as ruff format would format it.
+
+**How:** ruff format runs in check mode. It fails when any file would change.
+The line length is 100.
+
+**Assumptions:** None.
+
+### Shell scripts
+
+**Checks:** The shell scripts have no shellcheck warnings or errors.
+
+**How:** shellcheck runs on `scripts/check`, `scripts/refactor-outputs` and
+the hook `.claude/hooks/block-main-writes.sh`, at severity warning and above.
+
+**Assumptions:**
+
+- Only these three files are checked. A new shell script is not checked until
+  it is added to the list in `scripts/check`.
+- Info and style findings do not fail the check.
+
+---
+
+## 2. Physics tests
+
+These tests are in `tests/physics/`. They check that the vb-spin-echo sequence
+does what the MRI physics needs, and that the bandwidth tool gives correct
+limits.
+
+### 2.1 The vb-spin-echo sequence (`test_spin_echo.py`)
+
+**Shared setup.** Most tests in this file run once for each of the six
+versions. Each version is built with 3 averages, not 10, so that the tests run
+faster. Some tests also use:
+
+- **The written file.** The sequence is written to a `.seq` file and read back
+  into pypulseq. This is the form the scanner runs. Rounding to the file's
+  raster units happens here.
+- **The shortest-TR file.** The same, with the TR set to the shortest TR that
+  holds one repetition.
+- **The pathway moments.** For each ADC in the written file, the gradient
+  moment of each coherence pathway on x, y and z. A pathway starts at the
+  center of the last excitation pulse before the ADC. Each refocusing pulse
+  after that inverts the moment that is accumulated before the pulse center.
+  The pathways are "echo" (inverted at the refocusing pulse), "not refocused"
+  (not inverted), and "refocusing FID 1" (starts at the center of the
+  refocusing pulse). Section 3.4 describes the tests of this calculation.
+
+**Assumptions for the whole file:**
+
+- 3 averages represent 10. The averages are identical except for the AVG
+  label. Only the tests of the version list and of the command that writes the
+  files use 10 averages.
+- The gradients are checked in logical coordinates (x readout, y phase
+  encode, z slice). The scanner rotates them with the UI orientation. No test
+  checks the gradients after a rotation, where two axes that play at the same
+  time add on one physical axis.
+- No test runs the sequence in a scanner simulator or on a scanner.
+  `docs/scanner-test-plan.md` lists those checks.
+
+#### `test_variants_cover_column_widths_and_bandwidths`
+
+**Checks:** The versions are exactly the six combinations of column width
+(5 mm, 3 mm) and bandwidth (100, 260, 400 Hz/pixel), and each one has the
+protocol values from the README.
+
+**How:** The test compares the set of version names with the six expected
+names. For each version it checks that the name comes back from its
+parameters, and that TE is 20 ms, TR is 5 s, there are 10 averages, and the
+readout is a 128 mm FOV with 256 pixels and 2× oversampling.
+
+**Assumptions:**
+
+- This test runs once, not once for each version, and uses the real 10
+  averages.
+
+#### `test_timing_check_passes`
+
+**Checks:** pypulseq's timing check reports no errors for each version.
+
+**How:** The test builds the version and runs pypulseq's timing check. The
+check looks at every block for: durations and delays on the raster, a block
+duration that matches its events, no negative delays, the RF dead time and
+ringdown time, and the ADC dead time before and after the ADC.
+
+**Assumptions:**
+
+- The system timing values (RF dead time 100 µs, RF ringdown 100 µs, ADC dead
+  time 10 µs) are correct for the scanner. The test does not check them.
+- The sequence is checked in memory, before it is written to a file.
+
+#### `test_design_limits`
+
+**Checks:** The design system caps the gradients at 20 mT/m and 50 T/m/s.
+
+**How:** The test converts the system's limits from Hz/m and Hz/m/s to T/m and
+T/m/s with the gyromagnetic ratio, and compares them with 20 mT/m and
+50 T/m/s.
+
+**Assumptions:** None.
+
+#### `test_gradients_are_within_design_limits`
+
+**Checks:** Every gradient in every block is a trapezoid whose amplitude and
+ramp slew rates are within the design limits.
+
+**How:** For each block and each logical axis with a gradient, the test checks
+that the gradient is a trapezoid. It checks that the absolute amplitude is at
+most the design amplitude limit, and that the amplitude divided by the rise
+time, and by the fall time, is at most the design slew limit. The tolerance is
+a small relative rounding margin.
+
+**Assumptions:**
+
+- Each trapezoid ramps between zero and its amplitude, so its slew rate is the
+  amplitude divided by the ramp time.
+- Each axis is checked alone, in logical coordinates. Gradients on two axes at
+  the same time (for example the slice rephaser and the readout prephaser) can
+  add to more than the limit on one physical axis after the UI rotation. This
+  test does not check that.
+- The limits are the design limits, not the hardware limits. The design limits
+  are lower.
+
+#### `test_tr`
+
+**Checks:** The sequence lasts exactly the number of averages times TR.
+
+**How:** The test compares the total duration of the sequence with the number
+of averages multiplied by TR.
+
+**Assumptions:**
+
+- The sequence is checked in memory. The next test checks the written file.
+
+#### `test_excitations_start_every_tr_in_the_written_file`
+
+**Checks:** In the written file, excitation pulse blocks start at exact
+multiples of TR, and the file lasts exactly the number of averages times TR.
+
+**How:** The test reads the written file and adds up the block durations in
+play order. It records the start time of each block that has an excitation
+pulse. The start times must be 0, TR, 2 TR, and so on, within 1 ns. The total
+duration must be the number of averages times TR, within 1 ns.
+
+**Assumptions:**
+
+- The file stores block durations in raster units, so rounding in one TR could
+  move the later TRs. The test finds this only if the rounding error adds up
+  to more than 1 ns over the averages.
+- The start of the excitation block, not the center of the excitation pulse,
+  marks the start of each TR. The pulse is at the same position in each TR.
+
+#### `test_shortest_tr_ends_each_tr_with_the_readout`
+
+**Checks:** At its shortest TR, each version is between 20 ms and 30 ms long
+for each TR, passes the timing check after a file round trip, has no delay
+after the last readout, starts an excitation every TR, and has the shortest TR
+as its TR definition.
+
+**How:** The test builds the version at its shortest TR, writes it to a file
+and reads it back. It checks that the TR is between 20 ms and 30 ms, and that
+the timing check passes. It checks that the last block of the sequence has an
+ADC. It checks that the excitation blocks start at multiples of TR and that
+the duration is the number of averages times TR, both within 1 ns. It checks
+that the TR definition in the file is the shortest TR.
+
+**Assumptions:**
+
+- Only the last block of the whole sequence is checked for an ADC. The test
+  takes it that the other TRs also end with the readout, because the
+  excitations are exactly one TR apart and every TR has the same blocks.
+- The 20 ms to 30 ms range is a sanity bound for TE 20 ms, not a derived
+  value.
+
+#### `test_tr_shorter_than_the_shortest_is_rejected`
+
+**Checks:** A TR one block raster step shorter than the shortest TR is
+refused with an error.
+
+**How:** The test asks for a sequence with TR equal to the shortest TR minus
+one block duration raster step (10 µs). The build must raise an error that
+says the TR is shorter than one repetition.
+
+**Assumptions:**
+
+- The shortest TR is correct. This test checks only that a shorter value is
+  refused.
+
+#### `test_spin_echo_is_on_sample_n_over_2_at_te`
+
+**Checks:** For each average, the refocusing pulse center is TE/2 after the
+excitation pulse center, and ADC sample N/2 (0-based) is TE/2 after the
+refocusing pulse center.
+
+**How:** The test gets from pypulseq the times of the excitation pulse
+centers, the refocusing pulse centers and all ADC samples. It checks that
+sample N/2 is sample 256. For each average, it checks that the refocusing
+center minus the excitation center is TE/2 within 1 µs. It checks that the
+time of sample N/2 minus the refocusing center is TE/2 within 0.5 µs.
+
+**Assumptions:**
+
+- pypulseq puts ADC sample i at (i + 0.5) dwell times after the ADC delay, as
+  the Pulseq specification says.
+- The .seq file stores the ADC delay in whole µs. So the echo sample can be up
+  to 0.5 µs from the RF spin echo, and the tolerance allows that.
+- The RF pulse center is the time that pypulseq gives for it. For these SLR
+  pulses that is the middle of the pulse duration, which pypulseq stores with
+  the pulse when it makes it.
+- This checks RF timing only. The next test checks that the gradients put k = 0
+  on the same sample.
+
+#### `test_readout_encodes_fov_at_resolution_with_oversampling`
+
+**Checks:** Along the readout, the k-space step between samples encodes twice
+the 128 mm FOV, the samples cover 256 pixels of 0.5 mm, k = 0 is on sample
+N/2, and there is no phase encoding on y or z.
+
+**How:** The test gets the k-space position of each ADC sample from pypulseq
+and splits it into one line for each average. For each line it checks that:
+
+- each step in kx is 1 / (2 × 128 mm), the oversampled FOV;
+- the extent (last kx minus first kx, plus one step) is 256 / 128 mm, which is
+  a 0.5 mm resolution;
+- the absolute kx at sample N/2 is less than 0.001 of one step.
+
+For all samples, it checks that the absolute ky and kz are less than
+10⁻⁶ /m.
+
+**Assumptions:**
+
+- pypulseq's k-space calculation inverts the k-space position at each
+  refocusing pulse.
+- ky and kz near zero here means only that the echo pathway is refocused on y
+  and z. The test does not look at other pathways.
+
+#### `test_bandwidth_per_pixel`
+
+**Checks:** The readout bandwidth per pixel is within 1 % of the requested
+value, and the BandwidthPerPixel and ReadoutOversamplingFactor definitions are
+correct.
+
+**How:** The test takes the ADC of the first readout block. It checks that the
+ADC has N samples (256 pixels × 2). It calculates the bandwidth per pixel as
+1 / (N × dwell time), that is, 1 / ADC duration. It checks that this is within
+1 % of the requested bandwidth, that the BandwidthPerPixel definition is equal
+to it, and that the ReadoutOversamplingFactor definition is 2.
+
+**Assumptions:**
+
+- Bandwidth per pixel is 1 / ADC duration. With 2× oversampling, that is the
+  same as 1 / (256 × the dwell time of one pixel), which is the Siemens
+  definition.
+- The dwell time is rounded to the ADC raster, so the actual bandwidth differs
+  a little from the requested one (for example 399 Hz/pixel for 400). The 1 %
+  tolerance allows that.
+- Only the ADC of the first readout block is checked. The other averages use
+  the same ADC event.
+
+#### `test_readout_prephaser_is_before_the_refocusing_pulse`
+
+**Checks:** The readout prephaser area is equal to the readout gradient area
+from the start of the readout gradient to the center of sample N/2.
+
+**How:** The test finds the first block that has no RF and no ADC, and has
+gradients on both x and z. That is the block with the slice rephaser and the
+readout prephaser. It calculates the readout gradient area up to sample N/2:
+the flat-top amplitude multiplied by the time from the block start to the
+sample, minus half the rise time (the ramp has half the area of a flat part of
+the same length). The prephaser area must be equal to that, with the same sign.
+
+**Assumptions:**
+
+- The prephaser has the same sign as the readout because the refocusing pulse
+  between them inverts the prephaser's moment.
+- The test does not check the block order. It takes it that the only block
+  with x and z gradients and no RF is before the refocusing pulse. The name of
+  the test describes the design, not something the test checks.
+- The readout gradient starts at the start of its block (no gradient delay).
+
+#### `test_adc_is_on_the_readout_flat_top`
+
+**Checks:** The whole ADC window is inside the flat top of the readout
+gradient.
+
+**How:** In the first readout block, the test checks that the ADC starts at or
+after the end of the rise ramp, and that the ADC ends (delay plus N × dwell)
+at or before the start of the fall ramp, within 1 ns.
+
+**Assumptions:**
+
+- The ADC window is N × dwell long from its delay. Sample centers are inside
+  that window.
+- Only the first readout block is checked. The others are the same events.
+
+#### `test_pulses_select_orthogonal_axes_with_equal_thickness`
+
+**Checks:** The first RF pulse is the excitation, with a select gradient on z
+only, and the second is the refocusing pulse, with a select gradient on y
+only; both select a nominal thickness of W.
+
+**How:** The test takes the first two blocks with RF. It checks that their
+uses are "excitation" and "refocusing". It checks that the excitation block
+has a gradient on z and none on x or y, and that the refocusing block has a
+gradient on y and none on x or z. The RF bandwidth is TBW / pulse duration.
+For each pulse, the bandwidth divided by the absolute select gradient amplitude
+must be W.
+
+**Assumptions:**
+
+- The nominal thickness is bandwidth / gradient, with bandwidth = TBW /
+  duration. The actual profile width is checked by the next test.
+- The logical axes y and z are orthogonal, and they stay orthogonal under any
+  UI rotation. So the two slabs cross in a column along x.
+
+#### `test_column_cross_section_is_roughly_square`
+
+**Checks:** The simulated excitation profile along z and the simulated
+refocusing profile along y each have a full width at half maximum within 10 %
+of W.
+
+**How:** The test runs the column cross-section analysis on the sequence. That
+analysis runs a Bloch simulation of each pulse across its select axis, from
+−2W to +2W at 401 positions. The excitation profile is |Mxy|. The refocusing
+profile is |β|², the part of the magnetization that a crushed refocusing pulse
+refocuses. The test checks that the excitation profile is on z and the
+refocusing profile is on y, and that each full width at half maximum is within
+10 % of W.
+
+**Assumptions:**
+
+- The Bloch simulation is on resonance, with no relaxation, no B1 error and no
+  B0 error. Each RF sample is held constant for one sample time, and the select
+  gradient is constant during the RF.
+- The refocusing profile is |β|². That is correct only when the crushers remove
+  all other pathways.
+- The full width at half maximum is measured on the sample grid, which has a
+  step of W/100.
+- The column is taken as the product of the two 1-D profiles.
+
+#### `test_slice_rephaser_leaves_little_residual_phase`
+
+**Checks:** After the slice rephaser, the phase of the excited magnetization
+changes by less than 0.2 rad across the central 80 % of the slice.
+
+**How:** The test runs a Bloch simulation of the excitation pulse with its
+select gradient, at 401 positions from −2W to +2W along z. This gives Mxy at
+the end of the RF. It then adds the phase from free precession under the rest
+of the gradient on z: from the end of the RF to the end of the next block
+(the ramp-down of the select gradient and the slice rephaser). It unwraps the
+phase over |z| ≤ 0.4W and checks that its peak-to-peak range is less than
+0.2 rad.
+
+**Assumptions:**
+
+- All of the slice rephaser is in the block directly after the excitation
+  block. Gradient on z later in the TR is not included.
+- The RF samples are uniform in time.
+- The phase changes by less than π between neighboring positions, so it
+  unwraps correctly.
+- The same simulation assumptions as in the previous test apply.
+- An SLR excitation without the cancellation of the minimum-phase α leaves
+  about 0.7 rad, so the 0.2 rad limit detects the loss of that cancellation.
+  The measured value is about 0.14 rad.
+
+#### `test_refocusing_pulse_acts_at_its_center`
+
+**Checks:** The refocusing pulse acts at the time that the echo timing and the
+pathway moments use as its center, which is half its duration, within 10 µs.
+
+**How:** The test takes the refocusing pulse block. It checks that the RF
+starts at the end of the rise ramp of the select gradient, so the gradient is
+on its flat top for the whole pulse, and that the RF samples last 6 ms. It
+then finds the time at which the pulse acts, from a Bloch simulation of the
+pulse with its select gradient at 161 positions over |y| ≤ 0.4W:
+
+- The echo of a crushed spin echo is β² times the conjugate of the Mxy before
+  the pulse.
+- A pulse that acts at time tc of its duration T, with the gradient on for all
+  of T, gives β² a phase that changes linearly across the slice, with slope
+  2π × gradient × (T − 2tc).
+- The test fits a straight line to the unwrapped phase of β² and calculates
+  tc from the slope.
+
+tc must be equal to pypulseq's center of the pulse within 10 µs.
+
+**Assumptions:**
+
+- The phase of β² that comes from the rotation itself has no linear part
+  across the passband. So all of the fitted slope comes from the time at which
+  the pulse acts.
+- The phase changes by less than π between neighboring positions, so it
+  unwraps correctly.
+- The tolerance is 10 µs. An offset of 10 µs would leave about 0.13 rad of
+  echo phase across the column (2π × RF bandwidth × 2 × offset). The test does
+  not calculate the phase that is left.
+- Only the refocusing pulse is checked this way. For the excitation pulse,
+  `test_slice_rephaser_leaves_little_residual_phase` checks the result of its
+  timing.
+- The next test checks the method that finds tc.
+
+#### `test_effective_center_finds_a_shifted_pulse`
+
+**Checks:** The method that finds the time at which a refocusing pulse acts
+moves by exactly the added time when the pulse starts later.
+
+**How:** The test takes the default refocusing pulse (5 mm) and its select
+gradient amplitude. It finds the time at which the pulse acts, with the method
+of the previous test. It adds 300 zero samples before the pulse, which is free
+precession under the same gradient, and finds the time again. The second time
+must be 300 sample times later than the first, within 1 µs.
+
+**Assumptions:**
+
+- This test runs once, not once for each version.
+- A shift test shows that the method follows a change in timing. It does not
+  show that the absolute time is correct. That comes from the relation between
+  the slope and the time, in the previous test.
+
+#### `test_crushers_are_on_the_refocusing_axis`
+
+**Checks:** The blocks directly before and after the refocusing pulse each
+have only a y gradient with an area of 3 cycles across the column width.
+
+**How:** The test finds the refocusing pulse block. For the block before it and
+the block after it, it checks that there is a gradient on y and none on x or z,
+and that the y gradient area is 3 / W.
+
+**Assumptions:**
+
+- The crushers are directly next to the refocusing pulse. The delays that set
+  TE are outside the crushers.
+- The two crushers have the same area and the same sign, which is what a spin
+  echo needs. The effect of the crushers on each pathway is checked in
+  `test_crushers_dephase_the_other_pathways_at_adc_start`.
+
+#### `test_readout_zero_is_on_the_header_centre_column`
+
+**Checks:** In the written file, the readout moment of the echo pathway
+crosses zero at sample N/2, within 0.01 of a sample, and N/2 is the k-space
+centre column that the raw data header is expected to give.
+
+**How:** For each ADC in the written file, the test takes the x moment of the
+echo pathway at each ADC sample. It finds the first place where the moment
+changes sign, with linear interpolation between samples. That position must be
+N/2 within 0.01 samples. The test also checks that the echo sample that the
+sequence uses is N/2.
+
+**Assumptions:**
+
+- The raw data header gives N/2 (0-based) as the k-space centre column for an
+  ADC of N samples. The .seq file has no field for this; the Siemens
+  interpreter writes it. This is not yet confirmed in the twix header (see
+  TODO.md).
+- The moment calculation is independent of pypulseq's k-space calculation, so
+  this test and `test_readout_encodes_fov_at_resolution_with_oversampling`
+  check the same thing by two methods.
+
+#### `test_adc_labels_do_not_flag_a_reversed_readout`
+
+**Checks:** The readout gradient is positive and no ADC has the REV label set.
+
+**How:** The test checks that the readout gradient amplitude in the written
+file is greater than zero. It evaluates the labels at each ADC and checks that
+REV is never set.
+
+**Assumptions:**
+
+- REV = 1 tells the reconstruction that k runs from high to low. A positive
+  readout gradient after the prephaser gives k from low to high.
+- pypulseq evaluates labels in the same way as the scanner's interpreter.
+
+#### `test_each_adc_sets_the_avg_counter_to_its_average`
+
+**Checks:** There is one ADC for each average, the ADC of average i sets the
+AVG counter to i, and every other counter is 0 at every ADC.
+
+**How:** In the written file, the test counts the blocks with an ADC. There
+must be one for each average. For each of them, in order, it checks that the
+block has a label that sets AVG to the index of the block (0, 1, 2, ...). It
+evaluates the labels at each ADC and checks that AVG goes 0, 1, 2, and so on.
+It checks that SLC, SEG, REP, SET, ECO, PHS, LIN, PAR and ACQ are 0 or not set
+at every ADC.
+
+**Assumptions:**
+
+- A label in a block applies before the ADC in the same block, as the Pulseq
+  specification says.
+- The reconstruction uses AVG to separate the averages. With every other
+  counter at 0, AVG is the only thing that tells the ADCs apart.
+
+#### `test_echo_is_refocused_on_the_column_axes_at_adc_start`
+
+**Checks:** At the start of each ADC, the echo pathway is inverted by exactly
+one refocusing pulse, and its moments on y and z are each less than 0.01
+cycles across the column width.
+
+**How:** For each ADC in the written file, the test takes the echo pathway. It
+checks that the pathway has one inversion. It multiplies the y and z moments
+at the ADC start by W and checks that each is less than 0.01 in absolute value.
+
+**Assumptions:**
+
+- The moments model each RF pulse as instantaneous at its center. The test does
+  not model the phase that builds up during a pulse.
+- The moments are checked at the ADC start only. There are no y or z gradients
+  during the readout, so the moments are the same at every sample.
+- 0.01 cycles across the column width is small enough to leave the echo
+  signal unchanged. The test does not calculate the signal loss.
+
+#### `test_crushers_dephase_the_other_pathways_at_adc_start`
+
+**Checks:** At the start of each ADC, the unwanted pathways have the y moments
+that the crusher and select gradient areas predict, and no z moment; the
+refocusing select gradient alone is at least TBW cycles across the column
+width.
+
+**How:** The test takes the area of the refocusing select gradient on y, as
+cycles across the column width. It checks that this is at least TBW. The
+crusher area is 3 cycles. For each ADC in the written file, it converts the
+moment of each pathway at the ADC start to cycles across the column width, and
+checks that:
+
+- the pathways are exactly "echo", "not refocused" and "refocusing FID 1";
+- on y, "not refocused" has 2 crushers plus the whole select gradient, within
+  0.01 cycles;
+- on y, "refocusing FID 1" has 1 crusher plus half the select gradient, within
+  0.01 cycles;
+- on z, both pathways have less than 0.01 cycles.
+
+**Assumptions:**
+
+- The select gradient is symmetric about the refocusing pulse center, so half
+  of its area is after the pulse center.
+- The test checks that the moments have their expected values. It does not
+  check that the dephasing is enough to suppress the unwanted signal.
+- The dephasing is on y only. The test does not check the x moment. The
+  readout sweeps x through zero, so the FID of the refocusing pulse, with no
+  z moment, can pass near k = 0 on x during the ADC. Signal from outside the
+  column along z is not checked.
+- Stimulated echoes and pathways from more than one refocusing pulse are not
+  calculated. The sequence has one refocusing pulse in each TR, but the
+  pathways across TRs are not included.
+
+#### `test_name_definition`
+
+**Checks:** The Name definition is `vb_spin_echo_` followed by the version
+name.
+
+**How:** The test compares the Name definition with the expected text.
+
+**Assumptions:** None.
+
+#### `test_fov_definition`
+
+**Checks:** The FOV definition is 128 mm along the readout, and W along the
+phase-encode and slice axes.
+
+**How:** The test compares the FOV definition with (0.128 m, W, W).
+
+**Assumptions:**
+
+- The scanner uses the FOV definition as the starting size for its UI scaling
+  (NOSCL = 0). The effect of the definition on the scanner is not tested.
+
+#### `test_ui_positioning_is_enabled_from_the_first_block`
+
+**Checks:** The first block sets NOPOS, NOROT and NOSCL to 0, and the three
+flags are 0 in every block of the sequence.
+
+**How:** The test takes the labels of the first block. They must be exactly
+NOPOS, NOROT and NOSCL, each set to 0, and no other labels. It evaluates the
+labels in every block and checks that each flag has a value in every block and
+that the value is always 0.
+
+**Assumptions:**
+
+- A flag that is set keeps its value until it is set again, in pypulseq and in
+  the scanner's interpreter.
+- With the three flags at 0, the interpreter applies the UI position, rotation
+  and scaling. This behavior is not tested here.
+
+#### `test_rf_and_adc_have_no_frequency_offset`
+
+**Checks:** Every RF pulse and the readout ADC have zero frequency offset and
+zero ppm offset.
+
+**How:** For every block with RF, and for the ADC of the first readout block,
+the test checks that the frequency offset is 0 and that the ppm offset is 0
+(or not set).
+
+**Assumptions:**
+
+- The interpreter calculates the RF and ADC frequencies from the gradients and
+  the UI position. A frequency offset in the file would add to that and move
+  the column.
+- Only the ADC of the first readout block is checked. The others use the same
+  ADC event.
+
+#### `test_short_te_is_rejected`
+
+**Checks:** A TE of 5 ms is refused with an error.
+
+**How:** The test asks for the default sequence with TE 5 ms. The build must
+raise an error that says TE is too short.
+
+**Assumptions:**
+
+- 5 ms is well below the shortest TE of any setting. The test does not check
+  the value of the shortest TE.
+
+#### `test_narrow_bandwidth_does_not_fit_te_20ms`
+
+**Checks:** A readout bandwidth of 50 Hz/pixel is refused at TE 20 ms.
+
+**How:** The test asks for the default sequence with a bandwidth of
+50 Hz/pixel. The ADC is then about 20 ms long. The time from the refocusing
+pulse center to the echo includes half of the ADC, so it is longer than
+TE/2 = 10 ms. The build must raise an error that says TE is too short.
+
+**Assumptions:** None.
+
+#### `test_main_writes_every_variant`
+
+**Checks:** The `vb-spin-echo` command writes one `.seq` file for each
+version, and each file has the blocks, its name, the label extension, the AVG
+label of the last average, and the three UI positioning flags set to 0.
+
+**How:** The test runs the command with a temporary output directory. For each
+version it reads the file as text and checks that the text contains the
+`[BLOCKS]` section, the Name definition, the LABELSET extension, a label that
+sets AVG to 9, and a label that sets each of NOPOS, NOROT and NOSCL to 0.
+
+**Assumptions:**
+
+- This is a text search, not a parse. It depends on the way pypulseq writes
+  labels (value, then name, at the end of a line).
+- The files have 10 averages. The AVG value 9 shows that the last average is
+  there.
+- The command runs the timing check before it writes each file, so this test
+  also covers that the timing check passes with 10 averages.
+
+### 2.2 The bandwidth tool (`test_bandwidths.py`)
+
+The bandwidth tool calculates, for each readout bandwidth, the readout timing
+and the shortest TE for each column width. It uses the same events as the
+sequence.
+
+#### `test_bandwidth_table_limits`
+
+**Checks:** The bandwidth table marks 450 Hz/pixel as over the gradient limit,
+gives the shortest TEs that fit or do not fit TE 20 ms as expected, and gives
+a dwell time of 7.5 µs at 260 Hz/pixel.
+
+**How:** The test calculates the table for 50, 260, 400 and 450 Hz/pixel. It
+checks that:
+
+- the 450 Hz/pixel row has an error (its readout gradient is above
+  20 mT/m);
+- at 400 Hz/pixel, the shortest TE for both column widths is 20 ms or less;
+- at 50 Hz/pixel, the shortest TE for the 5 mm column is more than 20 ms;
+- at 260 Hz/pixel, the shortest TE for the 3 mm column is less than 20 ms;
+- at 260 Hz/pixel, the dwell time is 7.5 µs.
+
+**Assumptions:**
+
+- The readout gradient amplitude is 256 pixels / 128 mm / ADC duration, and
+  pypulseq refuses a trapezoid above the design amplitude limit. That is where
+  the error comes from.
+- The expected results are known outcomes, not values calculated in the test.
+
+#### `test_shortest_te_from_table_builds_and_one_step_shorter_does_not`
+
+**Checks:** The shortest TE that the table gives for 260 Hz/pixel and a 5 mm
+column builds a sequence that passes the timing check, and a TE 20 µs shorter
+is refused.
+
+**How:** The test takes the shortest TE from the table. It builds the sequence
+at that TE and runs the timing check, which must pass. It then asks for a
+sequence with TE 20 µs shorter. The build must raise an error that says TE is
+too short.
+
+**Assumptions:**
+
+- The shortest TE is rounded so that TE/2 is on the 10 µs block raster. So the
+  next shorter TE is 20 µs shorter.
+- Only one bandwidth and one column width are tested.
+
+#### `test_main_prints_table`
+
+**Checks:** The `vb-spin-echo-bandwidths` command prints a row for
+100 Hz/pixel and says that 450 Hz/pixel is over the system limit.
+
+**How:** The test runs the command with 100 and 450 and reads what it prints.
+The output must contain the text "exceeds the system limit" and a row that
+starts with 100 in the right-aligned bandwidth column.
+
+**Assumptions:**
+
+- This is a text search. It depends on the column width of the table.
+- The numbers in the row are not checked.
+
+---
+
+## 3. Tool tests
+
+These tests are in `tests/tools/`. They check the analysis modules that the
+physics tests and `seq-report` use, mostly on small sequences with known
+answers. Unless a section says otherwise, the small sequences are made with
+the Prisma limits, and the vb-spin-echo sequences with the design limits.
+
+### 3.1 Shared helpers (`test_seq_utils.py`)
+
+#### `test_gamma_and_time_tolerance`
+
+**Checks:** The gyromagnetic ratio is 42.576 MHz/T and the time tolerance is
+1 ns.
+
+**How:** The test compares the two shared constants with these values.
+
+**Assumptions:** None.
+
+#### `test_iter_blocks_start_times_and_events`
+
+**Checks:** The block iteration gives every block in play order, with its ID,
+its duration, a start time that is the sum of the durations before it, and its
+events.
+
+**How:** The test makes a sequence with three blocks: a block pulse, an x
+trapezoid, and a delay. It iterates over the blocks and checks that the IDs
+are in the sequence's block order. For each block it checks that the duration
+is the sequence's block duration, and that the start time is exactly the sum
+of the earlier durations, added one at a time. It checks that the first block
+has the RF and the second has the x gradient, and that the last start time
+plus the last duration is the end of the sequence.
+
+**Assumptions:**
+
+- The start times are compared for exact equality, not with a tolerance. This
+  is correct because the test adds the durations in the same order.
+
+#### `test_iter_blocks_empty_sequence`
+
+**Checks:** The block iteration of an empty sequence gives no blocks.
+
+**How:** The test iterates over a new sequence with no blocks and checks that
+the result is empty.
+
+**Assumptions:** None.
+
+#### `test_hold_samples_keeps_uniform_shapes_unchanged`
+
+**Checks:** An RF shape with uniform samples that fill the pulse duration is
+used as it is.
+
+**How:** The test makes a 3 ms sinc pulse. It checks that the sample times
+are uniform and that the number of samples times the step is the pulse
+duration. It then gets the held samples, and checks that the sample time and
+the sample values are the same as the pulse's own.
+
+**Assumptions:**
+
+- pypulseq's sinc pulse has uniform samples that fill its duration. The test
+  checks that before it tests the helper.
+
+#### `test_hold_samples_interpolates_a_block_pulse`
+
+**Checks:** A block pulse, which has samples only at its start and end, is
+resampled on the RF raster with the correct number of samples, the correct
+duration, and the correct flip angle.
+
+**How:** The test makes a 2 ms, 60° block pulse. It checks that the pulse has
+only two samples, which do not fill the duration. It gets the held samples on
+the RF raster, and checks that the number of samples is the duration divided
+by the raster, that the samples fill the duration, and that the sum of the
+samples times the sample time is 60° as a fraction of a cycle (1/6).
+
+**Assumptions:**
+
+- The flip angle in cycles is the sum of B1 (Hz) × dt, which is correct for a
+  pulse with constant phase.
+
+#### `test_sample_time`
+
+**Checks:** ADC sample i is at the ADC delay plus (i + 0.5) dwell times.
+
+**How:** The test makes a 64-sample ADC with a 20 µs dwell. It checks the
+time of sample 0, sample 32, and all samples as an array, against
+delay + (i + 0.5) × dwell.
+
+**Assumptions:**
+
+- The Pulseq specification (section 2.6) defines the sample times this way.
+  The test uses the same formula, so it checks the implementation, not the
+  specification.
+
+#### `test_slice_thickness_none_without_definition`
+
+**Checks:** A sequence with no SliceThickness definition has no slice
+thickness.
+
+**How:** The test asks for the slice thickness of a new sequence and checks
+that there is none.
+
+**Assumptions:** None.
+
+#### `test_slice_thickness_returns_a_float`
+
+**Checks:** The SliceThickness definition is given back as a Python float.
+
+**How:** The test sets SliceThickness to 4 mm and checks that the value that
+comes back is 4 mm and is of type float.
+
+**Assumptions:** None.
+
+#### `test_on_axis_changes_channel`
+
+**Checks:** Moving a trapezoid to another axis gives a trapezoid on that axis.
+
+**How:** The test moves an x trapezoid to y and checks the channel of the
+result.
+
+**Assumptions:** None.
+
+#### `test_on_axis_keeps_every_other_field`
+
+**Checks:** Moving a trapezoid to another axis keeps every field except the
+channel.
+
+**How:** The test moves an x trapezoid to y and compares every field of the
+result, except the channel, with the original.
+
+**Assumptions:**
+
+- A shallow copy is enough. The fields are compared for equality, not
+  identity.
+
+#### `test_on_axis_leaves_the_input_alone`
+
+**Checks:** Moving a trapezoid to another axis does not change the original.
+
+**How:** The test moves an x trapezoid to y. It checks that the original is
+still on x and that the result is a different object.
+
+**Assumptions:** None.
+
+### 3.2 Bloch simulation (`test_rf_sim.py`)
+
+The simulation calculates the Cayley-Klein parameters α and β of an RF pulse
+at positions along its select gradient. Every expected value in these tests is
+calculated independently: from a closed-form rotation, a Fourier sum, or free
+precession. None comes from the simulation itself or from pypulseq.
+
+**Assumptions for the whole file:**
+
+- The magnetization starts at M0 = (0, 0, 1).
+- There is no relaxation, and the gradient is constant during the pulse.
+
+#### `test_hard_pulse_zero_gradient_flip_angle`
+
+**Checks:** A constant RF pulse with no gradient tips the magnetization by its
+flip angle, for 30°, 90° and 180°.
+
+**How:** For each flip angle, the test makes a 1 ms pulse of 1000 samples at
+the amplitude that gives that angle, and simulates it at one position with no
+gradient. It checks that Mz is cos(flip angle) and |Mxy| is |sin(flip angle)|,
+within 10⁻⁹.
+
+**Assumptions:**
+
+- On resonance, the rotation angle is 2π × B1 (Hz) × duration.
+
+#### `test_hard_pulse_with_gradient_matches_rodrigues_rotation`
+
+**Checks:** A constant RF pulse with a gradient rotates the magnetization
+right-handed about the effective field, by the correct angle, at each
+position.
+
+**How:** The test makes a 1 ms pulse at 300 Hz with a phase of 0.3 rad, so
+that the rotation axis is not on x. It simulates the pulse at five positions
+along a gradient, where the off-resonance is 0, 100, 200, 300 and −250 Hz. For
+each position it calculates the effective field (B1 real part, B1 imaginary
+part, off-resonance), and rotates M0 about that field with Rodrigues' rotation
+formula, by the field magnitude times the duration. The simulated Mx, My and
+Mz must be equal to the rotated vector within 10⁻⁹.
+
+**Assumptions:**
+
+- The effective field is constant during the pulse, so one rotation is exact.
+- This test fixes the sign convention: a simulation that rotates in the other
+  direction fails it.
+
+#### `test_small_flip_angle_matches_fourier_prediction`
+
+**Checks:** For a 5° pulse, the simulated |Mxy| profile is the Fourier
+transform of the RF shape.
+
+**How:** The test makes a 4 ms, Hann-windowed sinc pulse with a
+time-bandwidth product of 4, scaled to 5°. It sets the gradient for a 5 mm
+nominal thickness and simulates |Mxy| at 201 positions from −10 mm to +10 mm.
+The small-flip-angle prediction at each position is |2π dt Σ B1(t) e^(i 2π G x
+t)|. The simulation must be equal to the prediction within 2 % of the profile
+maximum.
+
+**Assumptions:**
+
+- At 5°, the small-flip-angle approximation is accurate to better than 2 %.
+
+#### `test_magnetization_and_crushed_echo_definitions`
+
+**Checks:** Mxy is 2 conj(α) β, Mz is |α|² − |β|², and the crushed echo
+profile is |β|².
+
+**How:** The test takes two arbitrary pairs of α and β and compares the three
+results with these formulas.
+
+**Assumptions:**
+
+- These are the standard formulas for M0 = (0, 0, 1). The test checks that the
+  code uses them, not that they are correct.
+
+#### `test_precess_sign_matches_free_precession_in_cayley_klein`
+
+**Checks:** Adding free precession after a pulse gives the same Mxy as
+simulating the same time with zero RF, and the opposite sign does not.
+
+**How:** The test simulates a 70° pulse with a gradient at 13 positions. It
+also simulates the same pulse followed by 500 samples of zero RF under the
+same gradient. It adds free precession for the area of those 500 samples to
+the first result. That must be equal to the second result within 10⁻⁹. Free
+precession with the negated area must differ from it by more than 10⁻³.
+
+**Assumptions:**
+
+- The area of the free precession is large enough (up to about 0.94 rad of
+  phase) that the wrong sign gives a clear difference.
+
+#### `test_magnetization_has_unit_length_for_random_pulses`
+
+**Checks:** For random pulses and gradients, the simulated magnetization
+always has length 1.
+
+**How:** With a fixed random seed, the test makes five pulses of random length
+with random complex samples and a random gradient. For each, it simulates 21
+positions and checks that |Mxy|² + Mz² is 1 within 10⁻⁹.
+
+**Assumptions:**
+
+- Length 1 is necessary but not enough: a simulation with a wrong rotation can
+  keep the length. The other tests check the rotation.
+
+### 3.3 Profile numbers (`test_profile_metrics.py`)
+
+These tests use synthetic 1-D profiles on a symmetric grid of positions, with
+known shapes: a rectangle, a trapezoid, a triangle, a cosine ripple, a spike
+and a linear phase. The expected values come from the shapes, not from the
+functions under test.
+
+The profile numbers are defined as follows:
+
+- **FWHM**: the distance between the outermost positions where the profile is
+  at or above half its maximum.
+- **Edge width**: the mean of the left and right distances from the 10 % point
+  to the 90 % point.
+- **Passband ripple**: (maximum − minimum) / maximum, over |x| ≤ 0.4 × the
+  nominal thickness.
+- **Stopband level**: the maximum over |x| ≥ the nominal thickness, divided by
+  the maximum of the whole profile.
+- **Residual phase**: the peak-to-peak unwrapped phase over |x| ≤ 0.4 × the
+  nominal thickness.
+
+**Assumptions for the whole file:**
+
+- All numbers are measured on the sample grid, with no interpolation. So they
+  are accurate only to about one sample step.
+- The passband is |x| ≤ 0.4 × nominal and the stopband is |x| ≥ nominal. These
+  regions are fixed choices, not derived from the pulse.
+
+#### `test_rectangle_edge_width_is_zero`
+
+**Checks:** A rectangular profile has an edge width of 0.
+
+**How:** The test makes a rectangle of value 1 for |x| ≤ 6 mm and 0 outside.
+The 10 % and 90 % points are at the same positions, so the edge width must be
+0.
+
+**Assumptions:** None.
+
+#### `test_rectangle_passband_ripple_is_zero`
+
+**Checks:** A rectangular profile that is wider than the passband has a
+passband ripple of 0.
+
+**How:** The test makes the same 12 mm rectangle and a nominal thickness of
+10 mm. The passband (|x| ≤ 4 mm) is all 1, so the ripple must be 0.
+
+**Assumptions:** None.
+
+#### `test_rectangle_stopband_level_is_zero`
+
+**Checks:** A rectangular profile that is narrower than the nominal thickness
+on each side has a stopband level of 0.
+
+**How:** The test makes the same rectangle (|x| ≤ 6 mm) and a nominal
+thickness of 10 mm. The stopband (|x| ≥ 10 mm) is all 0, so the level must
+be 0.
+
+**Assumptions:** None.
+
+#### `test_rectangle_fwhm_equals_width`
+
+**Checks:** The FWHM of a rectangle is its width.
+
+**How:** The test makes a rectangle for |x| ≤ 5 mm, with 5 mm an exact
+multiple of the grid step. The FWHM must be 10 mm.
+
+**Assumptions:**
+
+- The edges of the rectangle are on grid points. Otherwise the FWHM is off by
+  up to one step.
+
+#### `test_trapezoid_edge_width_matches_ramp`
+
+**Checks:** The edge width of a trapezoid profile is 80 % of its ramp width.
+
+**How:** The test makes a profile with a flat top for |x| ≤ 3 mm and linear
+edges 4 mm wide. On a linear edge, the distance from 10 % to 90 % is 0.8 ×
+the ramp width. The edge width must be 3.2 mm within one grid step.
+
+**Assumptions:** None.
+
+#### `test_passband_ripple_known_cosine`
+
+**Checks:** The passband ripple of a cosine ripple is (maximum − minimum) /
+maximum.
+
+**How:** The test makes the profile 1 + 0.1 cos(kx), with k chosen so that the
+cosine is +1 at x = 0 and −1 exactly at the passband edges. The maximum in the
+passband is 1.1 and the minimum is 0.9. The ripple must be 0.2 / 1.1 within
+10⁻⁶.
+
+**Assumptions:**
+
+- The passband edges are on grid points, so the minimum is sampled.
+
+#### `test_stopband_level_known_spike`
+
+**Checks:** The stopband level is the height of a spike in the stopband,
+relative to the profile maximum.
+
+**How:** The test makes a rectangle of value 1 inside the nominal thickness,
+and a spike of 0.2 at x = 7 mm, which is in the stopband for a 5 mm nominal
+thickness. The stopband level must be 0.2.
+
+**Assumptions:** None.
+
+#### `test_phase_peak_to_peak_linear_phase`
+
+**Checks:** The residual phase of a linear phase that wraps several times is
+the full unwrapped range.
+
+**How:** The test makes Mxy = e^(i s x), with s = 2000 rad/m, over the
+passband of a 10 mm nominal thickness. The phase range is s × 8 mm = 16 rad,
+which wraps more than twice. The result must be 16 rad within a relative
+10⁻⁶.
+
+**Assumptions:**
+
+- The phase changes by less than π between samples (0.2 rad here), so
+  unwrapping is correct.
+
+#### `test_phase_peak_to_peak_constant_phase_is_zero`
+
+**Checks:** A constant phase has a residual phase of 0.
+
+**How:** The test makes Mxy with a constant phase of 0.7 rad. The result must
+be 0.
+
+**Assumptions:** None.
+
+#### `test_passband_ripple_empty_region_raises`
+
+**Checks:** The passband ripple raises an error when no sample is in the
+passband.
+
+**How:** The test uses positions 1, 2 and 3 m and a nominal thickness of
+1 mm, so no position is within 0.4 mm of 0. The calculation must raise an
+error.
+
+**Assumptions:** None.
+
+#### `test_stopband_level_empty_region_raises`
+
+**Checks:** The stopband level raises an error when no sample is in the
+stopband.
+
+**How:** The test uses positions within 1 mm of 0 and a nominal thickness of
+10 m, so no position is in the stopband. The calculation must raise an error.
+
+**Assumptions:** None.
+
+#### `test_phase_peak_to_peak_empty_region_raises`
+
+**Checks:** The residual phase raises an error when no sample is in the
+passband.
+
+**How:** The same as for the passband ripple, with Mxy values. The
+calculation must raise an error.
+
+**Assumptions:** None.
+
+#### `test_fwhm_triangle_known_width`
+
+**Checks:** The FWHM of a triangle is half its base width.
+
+**How:** The test makes a triangle with a 20 mm base. The FWHM must be 10 mm
+within two grid steps.
+
+**Assumptions:** None.
+
+### 3.4 Pathway moments (`test_moments.py`)
+
+The moment calculation integrates the gradient waveforms exactly, as
+piecewise-linear functions. For each ADC it gives the moment of each coherence
+pathway at the ADC start and at each sample. A pathway starts at the center of
+the last excitation pulse before the ADC. Each refocusing pulse between that
+excitation and the ADC inverts the moment accumulated before its center.
+
+Most tests use a readout with 64 samples, a 20 µs dwell, and sample 32 at the
+center of the flat top, with the design limits.
+
+**Assumptions for the whole file:**
+
+- RF pulses act instantly at their centers. The dephasing during a pulse is
+  not modeled.
+- Only RF pulses marked as excitation or refocusing count.
+- Stimulated echoes and the other pathways of more than one refocusing pulse
+  are not calculated.
+
+#### `test_cumulative_area_of_a_trapezoid`
+
+**Checks:** The cumulative area of a piecewise-linear trapezoid is correct
+before, on, between and after its points.
+
+**How:** The test uses a trapezoid with points at 0, 1, 2 and 3 s and values
+0, 2, 2 and 0. It checks the area at −1 s (0), 0.5 s (0.25, on the ramp),
+1.5 s (2), 2.5 s (3.75, on the ramp) and 4 s (4, after the end).
+
+**Assumptions:**
+
+- The gradient is zero before its first point and after its last point.
+
+#### `test_cumulative_area_with_a_step`
+
+**Checks:** The cumulative area is correct for a gradient with a step, where
+two points have the same time.
+
+**How:** The test uses points at 0, 1, 1 and 2 s with values 1, 1, 3 and 3.
+The area at 1.5 s must be 1 + 1.5 = 2.5.
+
+**Assumptions:** None.
+
+#### `test_zero_crossing`
+
+**Checks:** The zero crossing is the first position where the values reach
+zero, interpolated linearly, or none.
+
+**How:** The test checks four cases: a sign change between −1 and 1 at index
+1.5, an exact zero at index 1, no zero, and two zeros at the start (index 0).
+
+**Assumptions:** None.
+
+#### `test_gradient_echo`
+
+**Checks:** For a gradient echo, there is only the echo pathway, its readout
+moment crosses zero at the planned sample, it increases by one readout step
+for each sample, and its moment at the ADC start is correct.
+
+**How:** The test makes an excitation block pulse, an x prephaser with the
+negative of the readout area up to sample 32, and the readout. It checks that
+there is one ADC, in block 3, with only the echo pathway. The x moment must
+cross zero at sample 32, and increase by the readout amplitude times the dwell
+time between samples. At the ADC start, the moment must be minus the readout
+amplitude times 32.5 dwell times on x, and 0 on y and z.
+
+**Assumptions:**
+
+- The ADC delay is rounded to 1 µs. The prephaser area is calculated from the
+  rounded delay, so the zero crossing is exact.
+
+#### `test_moment_starts_at_the_rf_center`
+
+**Checks:** A pathway starts at the center of the excitation pulse, not at its
+start.
+
+**How:** The test makes a 3 ms sinc excitation with its select gradient on z
+and pypulseq's slice rephaser, then an ADC. pypulseq's rephaser cancels only
+the select gradient area after the pulse center. The z moment at the ADC start
+must be 0 within 10⁻³ /m, and the select gradient area must not be 0.
+
+**Assumptions:**
+
+- pypulseq's slice rephaser has minus the select gradient area after the
+  pulse center. If the pathway started at the pulse start, the z moment would
+  be about half the flat-top area of the select gradient.
+
+#### `test_balanced_spin_echo`
+
+**Checks:** For a spin echo with equal crushers, the echo pathway is refocused
+on all axes, and the "not refocused" and "refocusing FID 1" pathways have the
+crusher moments.
+
+**How:** The test makes an excitation block pulse, an x prephaser (with the
+same sign as the readout), a 3-cycle y crusher, a refocusing block pulse,
+another 3-cycle y crusher, and the readout. Cycles are across a 5 mm width. It
+checks that:
+
+- the pathways are "echo", "not refocused" and "refocusing FID 1";
+- the echo x moment crosses zero at sample 32, and the echo has one inversion;
+- at the ADC start, on y and z, the echo has 0 cycles, "not refocused" has 6
+  and 0, and "refocusing FID 1" has 3 and 0.
+
+**Assumptions:**
+
+- Block pulses have no select gradient, so only the crushers are on y.
+
+#### `test_unequal_crushers_leave_a_moment_on_the_echo`
+
+**Checks:** When the second crusher is smaller than the first, the echo keeps
+the difference as a y moment.
+
+**How:** The test makes the same spin echo with 2.5 cycles in the second
+crusher. At the ADC start, the echo must have −0.5 cycles on y, and "not
+refocused" must have 5.5.
+
+**Assumptions:** None.
+
+#### `test_short_prephaser_moves_the_echo_earlier`
+
+**Checks:** A prephaser with 90 % of the planned area moves the echo earlier by
+the expected number of samples.
+
+**How:** The test makes the same spin echo with the prephaser at 90 % of its
+area. The missing 10 % of the area, divided by the readout area in one dwell
+time, is the shift in samples. The test checks that the shift is more than one
+sample, and that the zero crossing of the echo x moment is at 32 minus the
+shift.
+
+**Assumptions:**
+
+- The refocusing pulse inverts the prephaser moment, so a smaller prephaser
+  makes the echo earlier.
+
+#### `test_echo_pathway_matches_calculate_kspace`
+
+**Checks:** For vb-spin-echo, the echo pathway moments at every ADC sample are
+equal to pypulseq's k-space positions.
+
+**How:** The test builds the default vb-spin-echo with 2 averages. It
+calculates the pathway moments and checks that there are two ADCs. It joins
+the echo moments of all samples and compares them with pypulseq's k-space
+positions on x, y and z, within 10⁻³ /m.
+
+**Assumptions:**
+
+- pypulseq's k-space calculation is correct. The two methods are independent,
+  so agreement makes an error in either one unlikely.
+
+#### `test_adc_before_any_excitation`
+
+**Checks:** An ADC with no excitation before it has no pathways.
+
+**How:** The test makes a sequence with an ADC and then an excitation. The one
+ADC must have no pathways.
+
+**Assumptions:** None.
+
+#### `test_no_adc`
+
+**Checks:** A sequence without an ADC gives no results.
+
+**How:** The test makes a sequence with only an excitation. The result must be
+empty.
+
+**Assumptions:** None.
+
+### 3.5 RF pulse profiles (`test_rf_profiles.py`)
+
+The pulse profile analysis finds each unique RF pulse (one combination of RF
+and gradient events), finds its select gradient, runs a Bloch simulation from
+−2W to +2W at 401 positions, and calculates the profile numbers of section
+3.3. For an excitation pulse it also adds the precession under the slice
+rephaser and gives the residual phase.
+
+The vb-spin-echo tests run for two versions, 5 mm and 3 mm at 260 Hz/pixel,
+with 2 averages.
+
+#### `test_spin_echo_has_one_excitation_and_one_refocusing_pulse`
+
+**Checks:** vb-spin-echo has two unique pulses, a 90° excitation on z and a
+180° refocusing pulse on y, each used in both averages, each with a profile
+and all profile numbers, and each simulated over ±2W.
+
+**How:** The test runs the analysis on the version. It checks that:
+
+- the uses are excitation then refocusing, and the axes are z then y;
+- each pulse is in 2 blocks, has a profile, has W as its nominal thickness,
+  and has the FWHM, edge width, passband ripple and stopband level;
+- the flip angles are 90° and 180° within 0.5°;
+- the excitation has |Mxy|, Mz and phase profiles, and the refocusing pulse
+  has a |β|² profile;
+- the excitation has 401 positions and the last one is 2W.
+
+**Assumptions:**
+
+- The flip angle is 2π × |Σ B1 dt|. That is correct for a pulse with constant
+  phase, such as these real-valued SLR pulses.
+
+#### `test_unique_pulses_keep_block_order`
+
+**Checks:** The unique pulses are listed in the order of their first block,
+and each group has only blocks with the same pulse use.
+
+**How:** The test finds the unique pulses of the version. There must be two
+groups. The first block of the first group must be before the first block of
+the second group. Every block in the first group must be an excitation, and
+every block in the second a refocusing pulse.
+
+**Assumptions:** None.
+
+#### `test_rephaser_area_is_half_the_flat_top_area`
+
+**Checks:** The rephaser area after the excitation is minus half the area of
+the select gradient flat top, and the refocusing pulse has no rephaser area.
+
+**How:** The test takes the select gradient of the excitation. The rephaser
+area is the area on z from the end of the RF to the end of the next block:
+the fall ramp of the select gradient plus the slice rephaser. It must be
+−0.5 × amplitude × flat time, within a relative 10⁻⁶. The pulse profile must
+have the same rephaser area, and the refocusing pulse must have none.
+
+**Assumptions:**
+
+- The RF fills the whole flat top, and pypulseq's slice rephaser has minus
+  the area from the pulse center to the end of the fall ramp. The ramp
+  cancels, and half the flat top is left.
+
+#### `test_residual_phase_after_rephaser`
+
+**Checks:** After the rephaser, the excitation has less than 0.2 rad of
+residual phase, its center phase is −π/2, the plotted phase is 0 at the center
+and less than 0.2 rad in the passband, and a rephaser with the wrong sign
+gives more than 10 rad.
+
+**How:** The test takes the excitation profile. It checks that the residual
+phase is less than 0.2 rad and the center phase is −π/2 within 10⁻³ rad. It
+checks that the plotted phase, which is relative to the center, is 0 at the
+center and less than 0.2 rad everywhere with |x| ≤ 0.4W. It then runs its own
+Bloch simulation of the pulse and adds precession with the negated rephaser
+area. The residual phase of that must be more than 10 rad.
+
+**Assumptions:**
+
+- A 90° pulse about +x tips M0 to −y, which is a phase of −π/2. This is the
+  sign convention of the simulation (section 3.2).
+- The wrong-sign check shows that the rephaser sign matters here. It does not
+  test every possible error.
+
+#### `test_block_pulse_without_gradient`
+
+**Checks:** A block pulse without a gradient has no profile, with the reason
+"no select gradient", and has the correct flip angle, peak B1 and RF energy.
+
+**How:** The test makes a sequence with one 2 ms, 60° block pulse. The pulse
+must have the reason "no select gradient", no axis, no profiles, no numbers
+and no positions. Its flip angle must be 60° within 0.1°. A 60° pulse in 2 ms
+has B1 = (1/6 cycle) / 2 ms = 1 / 12 ms in Hz, which the test converts to µT
+with the gyromagnetic ratio. The peak B1 must be that value, and the RF energy
+must be B1² × 2 ms, both within a relative 10⁻³.
+
+**Assumptions:** None.
+
+#### `test_gradients_on_two_axes`
+
+**Checks:** A pulse with gradients on two axes has no profile, with the reason
+"select gradient on more than one axis".
+
+**How:** The test plays a 90° sinc pulse with its select gradient on z and a
+copy of it on x. The pulse must have that reason, no profiles and no numbers,
+and a flip angle of 90° within 0.5°.
+
+**Assumptions:** None.
+
+#### `test_zero_amplitude_gradient_is_not_a_select_gradient`
+
+**Checks:** A gradient with zero amplitude does not count as a select
+gradient.
+
+**How:** The test plays a block pulse with a zero-amplitude trapezoid on x.
+The pulse must have the reason "no select gradient" and no axis.
+
+**Assumptions:** None.
+
+#### `test_rf_longer_than_flat_top`
+
+**Checks:** A pulse that is longer than the flat top of its select gradient
+has no profile, with the reason "RF is not inside the flat top of the select
+gradient".
+
+**How:** The test plays a 3 ms sinc pulse with a z trapezoid that has only a
+1 ms flat top. The pulse must have axis z, that reason, no profiles and no
+numbers.
+
+**Assumptions:**
+
+- The simulation holds the gradient constant during the RF. So a pulse on a
+  ramp is refused, not simulated with the wrong gradient.
+
+#### `test_sinc_without_slice_thickness_definition`
+
+**Checks:** Without a SliceThickness definition, a sinc excitation still gets
+a profile, the FWHM and the edge width, but not the numbers that need a
+nominal thickness, and a note says why.
+
+**How:** The test makes a 4 mm sinc excitation with its rephaser and no
+SliceThickness definition. The pulse must have a profile on z, no nominal
+thickness, and the note "no SliceThickness definition". It must have the FWHM
+and edge width, and not the passband ripple, stopband level or residual phase.
+The FWHM must be within 15 % of 4 mm. There must be |Mxy|, Mz and phase
+profiles at 401 positions.
+
+**Assumptions:**
+
+- Without a nominal thickness, the simulation range comes from the FWHM of the
+  RF spectrum. That estimate is close only for small flip angles, but it is
+  used only to choose the range.
+- The 15 % tolerance allows for the difference between the nominal and the
+  simulated width of a short sinc pulse.
+
+#### `test_identical_rf_blocks_are_one_pulse`
+
+**Checks:** Blocks with the same RF and gradient events are one unique pulse,
+and different pulses are different unique pulses.
+
+**How:** The test makes blocks in this order: a 90° block pulse, a delay, a
+180° block pulse, and the 90° pulse again. The unique pulses must be blocks
+(1, 4) and block (3). The pulse profiles must have the same groups, with flip
+angles 90° and 180°.
+
+**Assumptions:**
+
+- pypulseq gives the same event ID to identical events.
+
+### 3.6 Column cross-section (`test_column.py`)
+
+The column cross-section combines the first excitation profile (|Mxy|) with
+the first refocusing profile (|β|²) on a different axis, from section 3.5. The
+vb-spin-echo tests run for two versions, 5 mm and 3 mm at 260 Hz/pixel, with
+10 averages.
+
+**Assumptions for the whole file:**
+
+- The 2-D cross-section is the product of the two 1-D profiles. This is
+  correct when the two pulses act on independent axes, with no off-resonance.
+
+#### `test_column_selects_excitation_z_and_refocusing_y`
+
+**Checks:** For vb-spin-echo, the cross-section uses the excitation on z and
+the refocusing pulse on y, with W as the nominal thickness.
+
+**How:** The test checks that there is no reason (the cross-section exists),
+that the nominal thickness is W, and the axis and use of each of the two
+profiles.
+
+**Assumptions:** None.
+
+#### `test_half_width_is_twice_the_nominal_thickness`
+
+**Checks:** The simulated area extends to ±2W on each axis.
+
+**How:** The test checks that the half-width of the area is 2W.
+
+**Assumptions:** None.
+
+#### `test_signal_fraction_matches_direct_2d_sum`
+
+**Checks:** The signal fraction inside the W × W square is equal to a direct
+sum over the 2-D map, and is between 0 and 1.
+
+**How:** The test makes the 2-D map as the outer product of the excitation and
+refocusing profiles. It adds the map inside |x| ≤ W/2 on both axes and divides
+by the sum of the whole map. The signal fraction must be equal to that within
+a relative 10⁻¹², and between 0 and 1.
+
+**Assumptions:**
+
+- The signal fraction is calculated as the product of the fractions of the
+  two 1-D profiles. For a product map, that is the same as the 2-D sum. The
+  test checks this identity, not the physics of the map.
+- The fraction is relative to the signal in the simulated area (±2W), not in
+  the whole object.
+
+#### `test_center_signal_matches_profile_product_at_center`
+
+**Checks:** The signal at the center is the product of the two profiles at
+position 0.
+
+**How:** The test takes the middle position of each profile and checks that
+it is 0. The center signal must be the product of the two profile values
+there.
+
+**Assumptions:**
+
+- With 401 positions on a symmetric range, the middle position is exactly 0.
+
+#### `test_only_excitation_pulse_gives_no_refocusing_reason`
+
+**Checks:** A sequence with only an excitation pulse has no cross-section,
+with the reason "no refocusing pulse with a profile on a different axis".
+
+**How:** The test makes a sinc excitation with its rephaser and a
+SliceThickness of 4 mm. The result must have that reason, a nominal thickness
+of 4 mm, and no other values.
+
+**Assumptions:** None.
+
+#### `test_excitation_and_refocusing_on_same_axis_gives_no_refocusing_reason`
+
+**Checks:** A refocusing pulse on the same axis as the excitation does not
+make a cross-section.
+
+**How:** The test makes a sinc excitation and a sinc refocusing pulse, both
+on z. The result must have the reason "no refocusing pulse with a profile on
+a different axis" and no values.
+
+**Assumptions:** None.
+
+#### `test_no_slice_thickness_definition_gives_that_reason`
+
+**Checks:** Without a SliceThickness definition there is no cross-section,
+with the reason "no SliceThickness definition".
+
+**How:** The test makes an excitation on z and a refocusing pulse on y, with
+no SliceThickness definition. The result must have that reason, no nominal
+thickness, and no values.
+
+**Assumptions:** None.
+
+#### `test_only_refocusing_pulse_gives_no_excitation_reason`
+
+**Checks:** A sequence with only a refocusing pulse has no cross-section, with
+the reason "no excitation pulse with a profile".
+
+**How:** The test makes a sinc refocusing pulse with a SliceThickness of
+4 mm. The result must have that reason, a nominal thickness of 4 mm, and no
+other values.
+
+**Assumptions:** None.
+
+### 3.7 RF exposure (`test_rf_exposure.py`)
+
+The RF exposure is calculated from the RF amplitudes only: the number of
+pulses, the peak B1, ∫B1² dt, B1+rms over the sequence, and the highest B1+rms
+in any 10 s window. The sequence is taken as one period that repeats.
+
+The tests use a train of 1 ms, 90° block pulses, each followed by a delay. One
+pulse has B1 = (1/4 cycle) / 1 ms, converted to µT, and ∫B1² dt = B1² × 1 ms.
+
+**Assumptions for the whole file:**
+
+- The values do not depend on the scanner, the transmit coil or the patient.
+  They are not SAR, and no test compares them with a SAR or B1+rms limit.
+- Each RF sample counts at its start time for the window calculation.
+
+#### `test_block_pulse_train`
+
+**Checks:** For two pulses in 20 s, the number of pulses, duration, peak B1,
+peak block, RF energy and B1+rms are correct.
+
+**How:** The test makes two pulses, followed by delays of 3 s and 17 s. It
+checks that there are 2 pulses, the duration is 20 s within 10 ms, the peak B1
+is the B1 of one pulse, the peak is in block 1, the energy is twice the energy
+of one pulse, and B1+rms is √(energy / duration).
+
+**Assumptions:**
+
+- The duration also includes the pulses and their dead times, so it is a
+  little more than 20 s. The 10 ms tolerance allows that.
+
+#### `test_highest_window`
+
+**Checks:** The highest 10 s window holds the right number of pulses, also
+when the window wraps into the next repetition.
+
+**How:** The test runs three cases with two pulses. For each, the B1+rms of
+the highest window must be √(pulses in the window × energy of one pulse /
+10 s):
+
+- delays 3 s and 17 s: both pulses are in one window;
+- delays 15 s and 5 s: the window from the second pulse wraps into the next
+  repetition and holds the first pulse again, so 2 pulses;
+- delays 11 s and 11 s: the pulses are more than 10 s apart both ways, so
+  1 pulse.
+
+**Assumptions:**
+
+- The sequence repeats with no gap between repetitions.
+
+#### `test_short_sequence_window`
+
+**Checks:** For a sequence shorter than the window, the highest window holds
+all the whole repetitions that fit, plus the pulse in the remaining part.
+
+**How:** The test makes one pulse followed by a 0.3 s delay. 33 whole
+repetitions fit in 10 s, and the remaining part (about 60 ms) can hold one
+more pulse. The window B1+rms must be √(34 × energy of one pulse / 10 s), and
+more than the B1+rms over the sequence.
+
+**Assumptions:** None.
+
+#### `test_no_rf`
+
+**Checks:** A sequence without RF has zero pulses, no peak block, and zero
+energy and B1+rms.
+
+**How:** The test makes a sequence with a 1 s delay and checks each value.
+
+**Assumptions:** None.
+
+### 3.8 Gradient spectrum (`test_grad_spectrum.py`)
+
+The spectrum is calculated as in pypulseq: 50 ms Hann windows with 50 %
+overlap, the magnitude spectrum of each window, and the maximum over windows.
+Here the gradients are sampled to the end of the sequence, with half a window
+of zeros added at each end. The RSS spectrum is the root-sum-of-squares of the
+three axes in each window, then the maximum over windows. The acoustic
+resonance bands of the MAGNETOM Prisma gradient coil are 590 ± 50 Hz and
+1140 ± 110 Hz.
+
+Several tests use a 1 mT/m sine on x. On a frequency bin, a Hann window gives
+an amplitude spectral density of (A/2) × Σw / √(fs × Σw²). With 5000 samples
+at 100 kHz, that is the expected peak for A = 1 mT/m.
+
+**Assumptions for the whole file:**
+
+- The resonance bands are published values for one Prisma gradient coil, not
+  read from a scanner's `.asc` file.
+- The test sine frequencies (300 Hz and 600 Hz) are exactly on frequency bins,
+  and each window holds a whole number of cycles. So there is no scalloping
+  loss, and the peak is the full value.
+- No test sets a limit on the spectrum in a resonance band for vb-spin-echo.
+
+#### `test_prisma_resonances`
+
+**Checks:** The resonance bands are 540–640 Hz and 1030–1250 Hz.
+
+**How:** The test compares the low and high edge of each band with these
+values.
+
+**Assumptions:** None.
+
+#### `test_spin_echo_spectrum`
+
+**Checks:** For vb-spin-echo, the spectrum runs from 0 to 2 kHz, each axis has
+a non-zero spectrum, the RSS is at least each axis at every frequency, and the
+largest RSS value in each band is inside that band and is less than the
+largest RSS value overall.
+
+**How:** The test calculates the spectrum of the default vb-spin-echo (10
+averages). It checks that there is no reason, that the frequencies start at 0
+and end at 2 kHz, and that there are x, y and z spectra. Each axis spectrum
+must have the same length as the frequencies and a maximum above 0, and the
+RSS must be at least that axis at every frequency. There must be a band peak
+for each resonance, at a frequency inside the band, with a value relative to
+the overall peak of at least 0 and less than 1.
+
+**Assumptions:**
+
+- A relative value less than 1 means that the largest RSS value is not in a
+  band. It does not mean that the value in the band is small.
+
+#### `test_sine_in_the_first_band`
+
+**Checks:** A 600 Hz sine gives an RSS peak at 600 Hz with the expected
+amplitude, the first band holds the overall peak, and less than 5 % leaks into
+the second band.
+
+**How:** The test makes a 0.5 s, 1 mT/m, 600 Hz sine on x. The RSS peak must
+be at 600 Hz, with a value within 1 % of the expected peak. The first band's
+relative value must be 1. The second band's must be less than 0.05.
+
+**Assumptions:**
+
+- The windows that hold the abrupt start and end of the sine leak about 1 %
+  into the second band.
+
+#### `test_sine_outside_the_bands`
+
+**Checks:** A 300 Hz sine puts less than 5 % of the peak in each band.
+
+**How:** The test makes a 300 Hz sine and checks that both band values
+relative to the peak are less than 0.05.
+
+**Assumptions:**
+
+- The abrupt start and end of the sine leak about 2 % into the bands.
+
+#### `test_short_sequence_is_padded_to_one_window`
+
+**Checks:** A sequence shorter than one window still has a spectrum, with its
+peak at the sine frequency.
+
+**How:** The test makes a 20 ms, 600 Hz sine. There must be no reason, and the
+RSS peak must be within 20 Hz of 600 Hz.
+
+**Assumptions:**
+
+- A 20 ms sine has a wide spectral peak, so the tolerance is wider than one
+  frequency bin.
+
+#### `test_gradients_at_the_end_are_not_attenuated`
+
+**Checks:** A sine at the end of the sequence has its full amplitude in the
+spectrum.
+
+**How:** The test makes a sequence with 440 ms of no gradient and then 60 ms
+of a 600 Hz sine, so the last sample is at the end of the sequence. The RSS
+peak must be within 2 % of the expected peak.
+
+**Assumptions:**
+
+- The sine is 60 ms long, so at least one 50 ms window is fully inside it and
+  the full amplitude is expected. The test fails if the gradient samples near
+  the end of the sequence are lost, or are only at the edge of a window.
+
+#### `test_no_gradients`
+
+**Checks:** A sequence without gradients has no spectrum, with the reason
+"no gradients", and no band values.
+
+**How:** The test makes a sequence with only a block pulse and checks the
+reason and the band values.
+
+**Assumptions:** None.
+
+### 3.9 PNS prediction (`test_pns.py`)
+
+The PNS prediction runs pypulseq's SAFE model. Without a gradient `.asc`
+file, it uses pypulseq's example hardware, which is not a real scanner.
+
+The real `.asc` files are confidential, so the tests write a test `.asc` file
+with the PNS parameters of pypulseq's example hardware. The stimulation limits
+and thresholds in it can be multiplied by a scale factor.
+
+The vb-spin-echo tests use the default version with one TR.
+
+**Assumptions for the whole file:**
+
+- pypulseq's SAFE model is correct. No test compares it with a published
+  result or with a scanner.
+- No test uses the parameters of a real scanner. A PNS value for vb-spin-echo
+  on the scanner is not tested.
+
+#### `test_example_hardware_for_spin_echo`
+
+**Checks:** For vb-spin-echo on the example hardware, the prediction is below
+the stimulation limit, is highest on y, has one curve for each axis, and has a
+peak time inside the sequence.
+
+**How:** The test runs the prediction without an `.asc` file. It checks that
+there is no reason, that the hardware is the example hardware, and that there
+is no `.asc` file name. It checks that the axes are x, y and z, and that the
+peak is more than 0 and less than 1 (100 % of the limit). The axis with the
+highest peak must be y, where the crushers are. Each axis curve must have the
+same length as the all-axes curve, and the all-axes curve must be at least
+each axis curve at every time. The peak time must be inside the time range.
+
+**Assumptions:**
+
+- The all-axes value is the root-sum-of-squares of the axes, so it is at least
+  each axis.
+- "Below the limit" is for the example hardware only.
+
+#### `test_asc_file_with_the_example_parameters`
+
+**Checks:** An `.asc` file with the example hardware's parameters gives the
+same prediction as the example hardware, and the file's hardware name and
+file name.
+
+**How:** The test writes a test `.asc` file with scale factor 1 and runs the
+prediction with it. There must be no reason, the hardware name must be the
+name in the file, and the file name must be the name of the file. The
+all-axes curve must be equal to the example hardware curve within a relative
+10⁻⁹.
+
+**Assumptions:**
+
+- The test file has only the fields that pypulseq's `.asc` reader needs for
+  PNS. A real file has many more fields, in the same format.
+
+#### `test_prediction_scales_with_the_stimulation_limit`
+
+**Checks:** A stimulation limit 10 times lower gives a prediction 10 times
+higher, above the limit.
+
+**How:** The test writes a test `.asc` file with scale factor 0.1 and runs the
+prediction. The peak must be 10 times the example hardware peak within a
+relative 10⁻⁹, and more than 1.
+
+**Assumptions:**
+
+- In the SAFE model, the prediction is inversely proportional to the
+  stimulation limit.
+
+#### `test_peak_time_is_the_first_sample_at_the_peak_within_rounding`
+
+**Checks:** The peak time is the first sample within a relative 10⁻⁶ of the
+peak, and a real, larger increase moves it.
+
+**How:** The test makes a prediction by hand with five samples. Sample 1 is
+0.5 × (1 − 10⁻¹²) and sample 3 is 0.5. The peak must be 0.5 and the peak time
+must be sample 1. The test then sets sample 3 to 0.5 × (1 + 10⁻³). The peak
+time must be sample 3.
+
+**Assumptions:**
+
+- Identical TRs give PNS values that differ only by rounding. The tolerance
+  puts the peak in the first of them.
+
+#### `test_no_gradients`
+
+**Checks:** A sequence without gradients has no prediction, with the reason
+"no gradients", a peak of 0 and no peak time.
+
+**How:** The test makes a sequence with only a delay and checks the reason,
+the hardware name, the peak and the peak time.
+
+**Assumptions:** None.
+
+### 3.10 The HTML report (`test_report.py`)
+
+`seq-report` writes one HTML file with these cards, in this order: timing
+check, RF exposure, sequence diagram, gradient spectrum, PNS prediction, RF
+pulse profiles, column cross-section, definitions and block table. The page
+has a JSON copy of its data in a script element, which the page's script
+reads to draw the charts.
+
+Most tests use the default vb-spin-echo (5 mm, 260 Hz/pixel) with one TR, so
+that the PNS prediction is fast. The tests at the end of this section use the
+whole file (10 averages).
+
+**Assumptions for the whole file:**
+
+- The tests read the HTML as text and search for exact strings, or cut the
+  page between two known strings to find a card. A change to the wording or
+  the markup can fail a test when the report is still correct.
+- The page's script is not run. No test checks that the charts draw, that the
+  buttons work, or how the page looks in a browser.
+- The numbers in the report come from the analysis modules of sections
+  3.1–3.9. These tests check that the numbers get to the page, not that they
+  are correct.
+
+#### `test_spin_echo_lanes`
+
+**Checks:** For one TR of vb-spin-echo, the diagram data is 5 s long, each
+gradient lane has events within 20 mT/m, there is one ADC window as long as
+1 / bandwidth per pixel, there are two RF phase segments, and the first view
+ends after the ADC.
+
+**How:** The test makes the diagram data. It checks that the duration is
+5000 ms. For each of Gx, Gy and Gz, the lane must have events and no value
+above 20.001 mT/m. There must be one ADC window, whose length is
+1000 / 260 ms within 0.01 ms. The RF phase lane must have two segments, one
+for each pulse. The end of the first view must be after the end of the ADC
+window.
+
+**Assumptions:**
+
+- The ADC duration is 1 / bandwidth per pixel (section 2.1).
+- The first view of the diagram ends a little after the end of the first ADC
+  (10 % later), so that it shows the first repetition up to its readout.
+
+#### `test_block_table`
+
+**Checks:** The block table lists the excitation with its z gradient first,
+has a refocusing pulse with a y gradient, has a readout with an x gradient and
+a 512-sample ADC, and ends with a delay.
+
+**How:** The test reads the events text of each block. The first must start
+with "RF" and have a z trapezoid. One must start with "RF (refocusing)" and
+have a y trapezoid. One must have an x trapezoid and "ADC 512". The last must
+be "delay".
+
+**Assumptions:**
+
+- With TR 5 s, one TR ends with a delay block.
+
+#### `test_substitute_replaces_every_placeholder`
+
+**Checks:** Every placeholder in the page template is replaced with its value.
+
+**How:** The test fills a template with two placeholders and checks the
+result.
+
+**Assumptions:** None.
+
+#### `test_substitute_raises_on_unresolved_placeholder`
+
+**Checks:** A placeholder that has no value causes an error that names it.
+
+**How:** The test fills a template that has a placeholder with no value. The
+fill must raise an error with the placeholder's name.
+
+**Assumptions:**
+
+- Placeholders are upper-case names between double underscores.
+
+#### `test_report_for_valid_sequence`
+
+**Checks:** For vb-spin-echo, the report has no timing errors, says that the
+timing check passed, has JSON data with diagram lanes, and has no placeholder
+left outside its scripts.
+
+**How:** The test writes the report. It checks that no timing errors come
+back and that the page says "Timing check passed". It reads the JSON data
+from the page and checks that it has lanes. It removes the script elements
+and checks that the rest of the page has no double underscore.
+
+**Assumptions:**
+
+- Scripts are left out of the placeholder search because code can contain
+  double underscores. A placeholder left inside a script is not found here,
+  but the template fill refuses it (previous test).
+
+#### `test_report_lists_timing_errors`
+
+**Checks:** For a sequence that fails the timing check, the report returns the
+errors, says that the timing check failed, and names the error.
+
+**How:** The test makes a block pulse with no delay, which is shorter than the
+RF dead time. It writes the report. The errors that come back must include
+RF_DEAD_TIME, and the page must say "Timing check failed" and show
+RF_DEAD_TIME.
+
+**Assumptions:**
+
+- pypulseq's timing check reports this case as RF_DEAD_TIME.
+
+#### `test_main_exit_code`
+
+**Checks:** The command offers exactly the six versions, the 5 mm,
+260 Hz/pixel version builds the whole file (10 averages, 50 s), and the
+command writes the report, prints that the timing check passed, and exits
+with 0.
+
+**How:** The test checks the list of sequence names. It builds the 5 mm,
+260 Hz/pixel version and checks that it is 50 s long with 10 ADCs. It then
+replaces the 3 mm, 400 Hz/pixel version with one TR, runs the command for it,
+and checks that the exit code is 0, that the file exists, and that the output
+says "timing check passed".
+
+**Assumptions:**
+
+- One TR is used so that the PNS prediction is fast. The whole-file tests at
+  the end of this section cover the 10 averages.
+- The exit code 1 for a sequence with timing errors is not tested through the
+  command. `test_report_lists_timing_errors` tests the errors themselves.
+
+#### `test_zero_phase_rf_and_zero_gradient_are_events`
+
+**Checks:** An RF pulse with zero phase and a gradient with zero amplitude
+count as events in their lanes, and an axis with no gradient does not.
+
+**How:** The test plays a block pulse with a zero-amplitude trapezoid on x.
+The RF phase lane and the Gx lane must have events. The Gy lane must be
+empty.
+
+**Assumptions:**
+
+- A lane is empty when there is no event, not when the values are zero.
+
+#### `test_pulse_profile_data_for_spin_echo`
+
+**Checks:** For one TR of vb-spin-echo, the pulse profile data has the
+excitation on z and the refocusing pulse on y with the correct flip angles,
+lines at 401 points from −10 mm to +10 mm in the select axis color, the
+excitation phase only where |Mxy| is at least 10 % of its maximum, and the
+residual and center phase numbers.
+
+**How:** The test makes the pulse profile data. It checks that there are two
+pulses, excitation on z and refocusing on y, each with a profile, one block, a
+nominal thickness of 5 mm, and flip angles 90° and 180° within 0.5°. It
+checks that:
+
+- the excitation has |Mxy|, Mz and phase lanes, and the refocusing pulse has
+  a |β|² lane;
+- every lane is a line, in the z color for the excitation and the y color for
+  the refocusing pulse;
+- |Mxy|, Mz and |β|² each have one segment of 401 points, and the |Mxy| and
+  Mz points go from −10 mm to +10 mm within 0.5 mm;
+- the phase has more than 0 and fewer than 401 points, and every one of them
+  is at a position where |Mxy| is at least 10 % of its maximum;
+- the excitation has a residual phase below 0.2 rad and a center phase of −π/2
+  within 10⁻³, and the refocusing pulse has no center phase.
+
+**Assumptions:**
+
+- The values are rounded to 4 decimals, so the 10 % comparison has a 10⁻⁴
+  margin.
+- The phase is not drawn where |Mxy| is small, because the phase of a very
+  small signal has no meaning.
+
+#### `test_report_has_pulse_profiles_card`
+
+**Checks:** The report has the RF pulse profiles card with all its table
+headers, a chart for each of the two pulses, both pulses in the JSON data, and
+the card after the sequence diagram.
+
+**How:** The test writes the report. It checks for the card, its title, each
+of the 14 table headers, and the two chart elements. It checks that the JSON
+data has two pulses, and that the card is after the "Sequence diagram" text.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_pulse_with_no_select_gradient`
+
+**Checks:** A pulse without a select gradient has no lanes and no numbers in
+the data, and the report shows the reason and no chart for it.
+
+**How:** The test makes a sequence with one block pulse. The data must have
+one pulse with the reason "no select gradient", no lanes and no numbers. The
+report must have a table cell with the reason and no chart for pulse 0.
+
+**Assumptions:** None.
+
+#### `test_pulse_without_slice_thickness_definition`
+
+**Checks:** A sinc excitation without a SliceThickness definition has the
+FWHM and edge width but not the numbers that need a nominal thickness, and the
+report shows the note and still draws the chart.
+
+**How:** The test makes a 4 mm sinc excitation with its rephaser and no
+SliceThickness definition. The data must have one pulse with no nominal
+thickness, the note "no SliceThickness definition", the FWHM and edge width,
+and no passband ripple, stopband level or residual phase. The report must have
+a table cell with the note and a chart for pulse 0.
+
+**Assumptions:** None.
+
+#### `test_column_data_for_spin_echo`
+
+**Checks:** For one TR of vb-spin-echo, the column data has the excitation on
+z and the refocusing pulse on y, each with 401 points from −10 mm to +10 mm, a
+half-width of 10 mm, the signal fraction of the analysis rounded to 4
+decimals, and a center signal above 0 and at most 1.
+
+**How:** The test makes the column data. It checks that there is no reason,
+that the nominal thickness is 5 mm, and the axes. Each axis must have 401
+positions and 401 profile values, from −10 mm to +10 mm within 0.5 mm. The
+half-width must be 10 mm. The signal fraction must be equal to the column
+analysis value rounded to 4 decimals, and between 0 and 1. The center signal
+must be more than 0 and at most 1.
+
+**Assumptions:**
+
+- The center signal is about 1, so after rounding it can be exactly 1.
+
+#### `test_report_has_column_cross_section_card`
+
+**Checks:** The report has the column cross-section card with its tables,
+rows and map elements, the column in the JSON data, and the card between the
+pulse profiles card and the definitions.
+
+**How:** The test writes the report and cuts out the text from the card to
+the "Definitions" title. In that text, it checks for the title, the headers of
+the two tables, the rows "Signal fraction inside W × W", "Signal at the
+center" and "Simulated area (mm)", and the canvas, axes and tooltip elements.
+It checks that the JSON column data has no reason. It checks the card order.
+
+**Assumptions:**
+
+- The pulse profiles card has some of the same headers, so the search is
+  inside the cut-out text only.
+
+#### `test_column_data_no_slice_thickness_definition`
+
+**Checks:** Without a SliceThickness definition, the column data has only
+the reason, and the report shows the reason and no map.
+
+**How:** The test makes a sequence with one block pulse. The column data must
+have the reason "no SliceThickness definition" and no nominal thickness,
+profiles, half-width, signal fraction or center signal. The report must have
+the note "No column cross-section: no SliceThickness definition." and no map
+canvas.
+
+**Assumptions:** None.
+
+#### `test_column_data_no_refocusing_reason`
+
+**Checks:** For a sequence with only an excitation, the column data and the
+report give the reason "no refocusing pulse with a profile on a different
+axis".
+
+**How:** The test makes a sinc excitation with its rephaser and a
+SliceThickness definition. The column data must have that reason, and the
+report must have the note with that reason.
+
+**Assumptions:** None.
+
+#### `test_spectrum_data_for_spin_echo`
+
+**Checks:** For one TR of vb-spin-echo, the spectrum data has the two
+resonances, lanes for Gx, Gy, Gz and RSS with one shared value range from
+0 Hz to the maximum frequency, and the two bands.
+
+**How:** The test makes the spectrum data. It checks that there is no reason,
+and that the resonances are 590 Hz (100 Hz wide) and 1140 Hz (220 Hz wide).
+The lanes must be Gx, Gy, Gz and RSS. Each lane must have the unit
+mT/m/√Hz, the same value range as the RSS lane, and one segment from 0 Hz to
+the maximum frequency. The bands must be 540–640 Hz and 1030–1250 Hz.
+
+**Assumptions:**
+
+- One value range for all lanes makes the axes comparable. The RSS is the
+  largest, so its range holds the others.
+
+#### `test_report_has_gradient_spectrum_card`
+
+**Checks:** The report has the gradient spectrum card with the two band rows,
+the chart, the Linear and dB buttons with Linear selected, the −80 dB note,
+and the card after the sequence diagram.
+
+**How:** The test writes the report and cuts out the text from the spectrum
+card to the pulse profiles card. In that text it checks for the title, the
+cells "540–640" and "1030–1250", the chart element, the two buttons with their
+pressed states, and "drawn at −80 dB". It checks that the card is after the
+sequence diagram.
+
+**Assumptions:**
+
+- The cut-out text also holds the PNS card, which is between the two. The
+  strings that the test searches for are not in the PNS card.
+
+#### `test_report_without_gradients_has_no_spectrum_chart`
+
+**Checks:** For a sequence without gradients, the report says that there is
+no gradient spectrum and has no spectrum chart.
+
+**How:** The test makes a sequence with one block pulse and writes the
+report. It checks for the note "No gradient spectrum: no gradients." and that
+there is no spectrum chart element.
+
+**Assumptions:** None.
+
+#### `test_rf_exposure_data_for_spin_echo`
+
+**Checks:** For one TR of vb-spin-echo, the RF exposure data has 2 pulses in
+5 s, the peak B1 of the refocusing pulse in its block, the sum of the two
+pulse energies, the B1+rms from that energy, and the same B1+rms in the
+highest 10 s window.
+
+**How:** The test makes the RF exposure data and the pulse profile data. It
+checks that there are 2 pulses and the duration is 5000 ms. The peak B1 must
+be the peak B1 of the refocusing pulse within 10⁻³ µT, in the refocusing
+pulse's block. The energy must be the sum of the two pulse energies within a
+relative 10⁻³. The B1+rms must be √(energy / 5000 ms). The window B1+rms must
+be equal to the B1+rms.
+
+**Assumptions:**
+
+- The refocusing pulse has a higher peak B1 than the excitation.
+- 5 s divides 10 s exactly, so the highest 10 s window holds exactly two TRs
+  and has the same B1+rms as the repeated sequence.
+- The RF exposure and the pulse profiles are two calculations of the energy.
+  They use the same RF resampling, so an error in that resampling is in both.
+
+#### `test_report_has_rf_exposure_card`
+
+**Checks:** The report has the RF exposure card with its six rows, after the
+timing check.
+
+**How:** The test writes the report and cuts out the text from the card to
+the "Sequence diagram" title. In that text it checks for the title and the
+rows "RF pulses", "Peak B1 (µT)", "∫B1² dt over the sequence (µT²·ms)",
+"Sequence duration (ms)", "B1+rms, sequence repeated (µT)" and "B1+rms,
+highest 10 s window (µT)". It checks that the card is after the timing check
+title.
+
+**Assumptions:** None.
+
+#### `test_rf_exposure_card_without_rf`
+
+**Checks:** For a sequence without RF, the RF exposure card says that there
+are no RF pulses.
+
+**How:** The test makes a sequence with a delay, writes the report, and
+checks for the note "No RF pulses.".
+
+**Assumptions:** None.
+
+#### `test_pns_data_for_spin_echo`
+
+**Checks:** For one TR of vb-spin-echo, the PNS data uses the example
+hardware, has a peak between 0 % and 100 % that is at least each axis peak,
+has lanes for all axes, Gx, Gy and Gz in percent with a range of 0 % to 110 %
+and not too many points, draws the peak, ends at the last sample, and has no
+TR zoom.
+
+**How:** The test makes the PNS data. It checks that there is no reason, that
+the example hardware is used with no `.asc` file, that the peak is more than
+0 % and less than 100 %, and that it is at least each axis peak. The lanes
+must be all axes, Gx, Gy and Gz. Each lane must be in percent, with a range of
+0 % to 110 %, and have more than 0 and at most 4000 points. The highest point
+of the all-axes lane must be the peak within 0.01 %, and its last point must
+be at the end time. There must be no TR zoom range and no zoom lanes.
+
+**Assumptions:**
+
+- The range is 110 % of the larger of 100 % and the peak. For a peak below
+  100 %, that is 0 % to 110 %.
+- With one TR, there is nothing to zoom to.
+
+#### `test_max_envelope_keeps_the_maximum_of_each_run`
+
+**Checks:** Reducing a curve to at most 4000 points keeps its maximum and its
+start time.
+
+**How:** The test makes a curve of 10001 zeros with one value of 3 at sample
+7777, and reduces it to at most 4000 points. The result must have at most
+4000 points, the same number of times and values, a maximum of 3, and a first
+time of 0.
+
+**Assumptions:**
+
+- Each point of the result is the maximum of a run of samples, at the time of
+  the run's first sample. So a short peak is kept, but its time can move by up
+  to one run.
+
+#### Three-TR test sequences
+
+Several of the next tests use these sequences.
+
+Three 50 ms TRs, each a y trapezoid at 30 % of the Prisma amplitude limit and
+a delay, with a TR definition of 50 ms. One of the three TRs (the "peak TR")
+has a 0.1 ms rise and fall time. The others have 0.4 ms. The faster slew
+rate gives the highest PNS in the peak TR.
+
+**Assumptions:** A faster slew rate gives a higher PNS prediction. The SAFE
+model is driven by the slew rate, so this is expected but not calculated in
+the tests.
+
+#### `test_pns_data_zooms_to_the_tr_with_the_highest_pns`
+
+**Checks:** For each position of the peak TR (first, second or third), the
+PNS data zooms to that whole TR, and the zoom lanes are the full lanes limited
+to that TR.
+
+**How:** For peak TR k = 0, 1 and 2, the test makes the PNS data. The zoom
+range must be 50k ms to 50(k + 1) ms, and the peak time must be inside it.
+There must be one zoom lane for each full lane. Each zoom lane must be equal
+to its full lane except for its points, and must have more than 0 and at most
+4000 points, all inside the zoom range. The highest point of the all-axes
+zoom lane must be the peak within 0.01 %.
+
+**Assumptions:**
+
+- TRs are counted from the start of the sequence, in steps of the TR
+  definition.
+
+#### `test_pns_data_without_a_tr_definition_has_no_zoom`
+
+**Checks:** Without a TR definition, the PNS data has no TR zoom.
+
+**How:** The test makes the three-TR sequence, removes its TR definition, and
+makes the PNS data. There must be no zoom range and no zoom lanes.
+
+**Assumptions:** None.
+
+#### `test_active_samples_keep_the_ends_of_zero_runs`
+
+**Checks:** Reducing a curve for the TR zoom keeps the samples above the
+floor, their neighbors, and the first and last sample, and drops the inside of
+each run at or below the floor.
+
+**How:** The test uses 10 samples with values 0, 0, 0, 1, 2, 0, 0, 0, 0, 0 and
+a floor of 0.01. The kept samples must be 0, 2, 3, 4, 5 and 9, with values 0,
+0, 1, 2, 0 and 0.
+
+**Assumptions:**
+
+- A run at or below the floor is drawn as a straight line between its ends,
+  so dropping its inside does not change the chart.
+
+#### `test_report_has_peak_tr_buttons`
+
+**Checks:** For the three-TR sequence with the peak in the second TR, the
+report has a "TR with the highest PNS (50–100 ms)" button on the sequence
+diagram and on the PNS card, a "Full sequence" button on the PNS card that is
+selected, and the note on how TRs are counted.
+
+**How:** The test writes the report. In the text of the sequence diagram card
+it checks for the zoom button, not selected. In the text of the PNS card it
+checks for the full-sequence button, selected, the zoom button, not selected,
+and the text "counted from the sequence start in steps of the TR definition".
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_report_has_pns_card`
+
+**Checks:** For one TR of vb-spin-echo, the report has the PNS card with the
+below-limit result, the example hardware warning, the hardware and peak rows,
+and the chart; it has no zoom buttons; and the card is between the gradient
+spectrum card and the pulse profiles card.
+
+**How:** The test writes the report and cuts out the PNS card. It checks for
+the title, "is below the 100 % limit", "Example hardware, not a real
+scanner.", a cell with the example hardware name, the rows for the peak of all
+axes, Gx, Gy and Gz, and the chart element. It checks that the card has no PNS
+zoom buttons and that the page has no diagram zoom button. It checks the card
+order.
+
+**Assumptions:**
+
+- "Below the limit" is for the example hardware only.
+
+#### `test_main_with_gradient_asc_over_the_limit`
+
+**Checks:** With a gradient `.asc` file whose limits give a PNS peak over
+100 %, the command still exits with 0, and the PNS card says the peak is at or
+above the limit and names the hardware and the file.
+
+**How:** The test replaces the 5 mm, 260 Hz/pixel version with one TR. It
+writes a test `.asc` file with the stimulation limits multiplied by 0.1
+(section 3.9) and runs the command with it. The exit code must be 0. The PNS
+card must say "is at or above the 100 % limit", have a cell with the hardware
+name and the file name, and not have the example hardware warning.
+
+**Assumptions:**
+
+- A PNS peak over the limit is a finding in the report, not a failure of the
+  command. CI does not fail for a PNS peak over the limit.
+
+#### `test_report_without_gradients_has_no_pns_chart`
+
+**Checks:** For a sequence without gradients, the report says that there is
+no PNS prediction and has no PNS chart.
+
+**How:** The test makes a sequence with a delay and writes the report. It
+checks for the note "No PNS prediction: no gradients." and that there is no
+PNS chart element.
+
+**Assumptions:** None.
+
+#### Whole-file reports (used by the last four tests)
+
+The report of the whole 5 mm, 260 Hz/pixel file (10 averages), made twice: at
+the shortest TR and at TR 5 s. Each of the last four tests runs for both. The
+tests read the JSON data from the page.
+
+The PNS prediction runs over the whole file, so these tests are slow (about
+30 s for the report at TR 5 s).
+
+#### `test_report_at_tr_passes_the_timing_check`
+
+**Checks:** The report of the whole file, at the shortest TR and at TR 5 s,
+has no timing errors and says that the timing check passed.
+
+**How:** The test checks that there are 10 averages, that no timing errors
+came back, and that the page says "Timing check passed".
+
+**Assumptions:** None.
+
+#### `test_report_at_tr_plots_the_whole_sequence`
+
+**Checks:** The diagram data of the whole file lasts 10 TRs, the RF magnitude
+and gradient lanes each cover it from 0 to the end in one segment, each of the
+10 ADC windows is inside its own TR, and the "Full sequence" button has the
+whole duration.
+
+**How:** The test checks that the duration is 10 × TR within 1 µs. For RF
+magnitude, Gx, Gy and Gz, the lane must have one segment that starts at 0 and
+ends at the duration. There must be 10 ADC windows, and window k must start
+after k × TR and end before (k + 1) × TR. The page must have a "Full
+sequence" button with the duration, not selected.
+
+**Assumptions:** None.
+
+#### `test_report_at_tr_excitations_start_every_tr`
+
+**Checks:** In the block table of the whole file, the excitation blocks start
+at exact multiples of TR.
+
+**How:** The test takes the start time of each block whose events start with
+"RF (excitation)". The start times must be 0, TR, 2 TR, and so on, within
+1 µs.
+
+**Assumptions:**
+
+- The TR zoom counts TRs in steps of the TR definition. That is correct only
+  when the TR definition is the real period, which this test checks.
+- The block table rounds start times to 0.1 µs.
+
+#### `test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak`
+
+**Checks:** The PNS zoom of the whole file is one whole TR that holds the PNS
+peak, it is the first TR when the TRs are identical, its lanes are inside the
+TR and do not go above the full lanes, and the page shows the zoom buttons and
+the peak.
+
+**How:** The test takes the zoom range and finds its TR number k. k must be
+from 0 to 9, and the range must be k × TR to (k + 1) × TR within 1 µs. The
+peak time must be inside the range. At TR 5 s, k must be 0. For each lane, the
+zoom lane must have more than 0 and at most 4000 points, all inside the range,
+and its highest point must be at most the highest point of the full lane plus
+0.01 %. The highest point of the all-axes zoom lane must be the peak within
+0.01 %. The page must have the diagram and PNS zoom buttons with the range,
+and a cell with the peak and its time.
+
+**Assumptions:**
+
+- At TR 5 s, the PNS response ends long before the next TR, so the TRs are
+  identical except for rounding. The peak tolerance (section 3.9) then puts
+  the peak in the first TR.
+- At the shortest TR, the PNS response can build up over TRs, so the peak can
+  be in any TR. The test does not expect a specific TR there.
