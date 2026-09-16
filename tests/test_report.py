@@ -10,6 +10,7 @@ import pypulseq as pp
 import pytest
 
 from vb_pulseq import column, pns, report, spin_echo
+from vb_pulseq.report import pns_card
 
 ONE_TR = spin_echo.SpinEchoParams(num_averages=1)
 
@@ -465,7 +466,7 @@ def test_pns_data_for_spin_echo(default_seq):
     for lane in data["lanes"]:
         assert lane["unit"] == "%"
         assert lane["domain"] == [0.0, pytest.approx(110)]
-        assert 0 < len(lane["segments"][0]) <= report._PNS_MAX_POINTS
+        assert 0 < len(lane["segments"][0]) <= pns_card._PNS_MAX_POINTS
     all_axes = data["lanes"][0]["segments"][0]
     assert max(v for _, v in all_axes) == pytest.approx(data["peak_percent"], abs=0.01)
     assert all_axes[-1][0] == data["end_ms"]
@@ -478,7 +479,7 @@ def test_max_envelope_keeps_the_maximum_of_each_run():
     t = np.arange(10_001) * 1e-5
     values = np.zeros(10_001)
     values[7_777] = 3.0
-    et, ev = report._max_envelope(t, values, 4000)
+    et, ev = pns_card._max_envelope(t, values, 4000)
     assert len(ev) == len(et) <= 4000
     assert ev.max() == 3.0
     assert et[0] == 0
@@ -515,7 +516,7 @@ def test_pns_data_zooms_to_the_tr_with_the_highest_pns(peak_tr):
             {k: v for k, v in lane.items() if k != "segments"} for lane in (full, zoom)
         ]
         assert without_points[0] == without_points[1]
-        assert 0 < len(points) <= report._PNS_MAX_POINTS
+        assert 0 < len(points) <= pns_card._PNS_MAX_POINTS
         assert all(lo <= t <= hi for t, _ in points)
     zoom_all = data["peak_tr_lanes"][0]["segments"][0]
     assert max(v for _, v in zoom_all) == pytest.approx(data["peak_percent"], abs=0.01)
@@ -532,7 +533,7 @@ def test_pns_data_without_a_tr_definition_has_no_zoom():
 def test_active_samples_keep_the_ends_of_zero_runs():
     t = np.arange(10.0)
     values = np.array([0, 0, 0, 1, 2, 0, 0, 0, 0, 0.0])
-    kept_t, kept_v = report._active_samples(t, values, 0.01)
+    kept_t, kept_v = pns_card._active_samples(t, values, 0.01)
     assert list(kept_t) == [0, 2, 3, 4, 5, 9]
     assert list(kept_v) == [0, 0, 1, 2, 0, 0]
 
@@ -663,7 +664,7 @@ def test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak(report_at_tr):
         assert k == 0  # identical TRs: the first of them
     for full, zoom in zip(data["lanes"], data["peak_tr_lanes"], strict=True):
         points = zoom["segments"][0]
-        assert 0 < len(points) <= report._PNS_MAX_POINTS
+        assert 0 < len(points) <= pns_card._PNS_MAX_POINTS
         assert all(lo <= t <= hi for t, _ in points)
         assert max(v for _, v in points) <= max(v for _, v in full["segments"][0]) + 0.01
     all_axes = data["peak_tr_lanes"][0]["segments"][0]
