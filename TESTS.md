@@ -122,7 +122,11 @@ the hook `.claude/hooks/block-main-writes.sh`, at severity warning and above.
 and for each JavaScript test in `tests/js/`, in the section of that test's
 file, and no entry for a test that does not exist.
 
-**How:** pytest lists the tests that it collects, without running them. Each
+**How:** In `scripts/check`, the pytest run writes the ID of each test that
+it collects to a temporary file (option `--collected-tests-file`, from
+`tests/conftest.py`), and the check reads that file (option `--collected`).
+When the check runs alone, without `--collected`, it runs
+`pytest --collect-only`, which lists the tests without running them. Each
 pytest test is identified by its file name and its function name. A
 parametrized test is one test. For each file that matches
 `tests/js/test_*.js`, the check reads the file's text and takes each line
@@ -141,11 +145,19 @@ nearest level-3 heading above it. The check then reports:
   that form, for example a test name with a hyphen, or a template string;
 - each JavaScript test name that is in one file more than once.
 
-It fails if it reports anything, if pytest cannot collect the tests, or if a
-JavaScript test file and a pytest test file have the same name.
+It fails if it reports anything, if pytest cannot collect the tests, if it
+cannot read the file of test IDs, or if a JavaScript test file and a pytest
+test file have the same name.
 
 **Assumptions:**
 
+- In `scripts/check`, the check runs after pytest, although this file lists
+  it before the tests. When a test fails, `scripts/check` stops, and the
+  check does not run.
+- In `scripts/check`, pytest runs on the `tests` directory without other
+  test selection (no `-k`), so the file of test IDs lists every test. On
+  2026-09-16, `pytest tests` and `pytest` without arguments collected the
+  same 306 tests.
 - Test files are identified by file name only, without the directory. The
   check fails if two test files have the same name, in pytest, in the
   JavaScript tests, or between the two.
