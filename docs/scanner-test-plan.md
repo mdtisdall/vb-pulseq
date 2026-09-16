@@ -1,6 +1,7 @@
 # Scanner test plan: `vb-spin-echo` column spin echo with readout
 
-Status (2026-09-16): simulator tests S1, S2 and S5 passed. S7 is not possible
+Status (2026-09-16): simulator tests S1, S2, S3 and S5 passed, and S12 is
+recorded. S7 is not possible
 in the simulator: POET locks the slice thickness, the readout FOV and the phase
 FOV to the FOV definition, so the UI cannot scale any gradient. The other tests
 are not run yet.
@@ -39,6 +40,9 @@ widths and test 17 compares the bandwidths.
 All gradients are capped at 20 mT/m and 50 T/m/s, below the 32 mT/m and
 130 T/m/s hardware limits. The cap limits the readout bandwidth to about
 426 Hz/pixel, and the crushers use 3 cycles so that every version fits TE 20 ms.
+The cap applies on each logical axis: in an oblique orientation a physical
+axis carries more than one logical gradient and can exceed it (S12: 22.9 mT/m
+and 57.3 T/m/s on Z in the double-oblique case).
 
 ## Sequences under test
 
@@ -104,7 +108,7 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
   - The simulator names each file `SimulationProtocol_<type>.dsv`. The values are compressed: each value is the change from the previous sample, and two equal values in a row are followed by the number of further repeats.
   - `SimulationProtocol.pro` is the protocol. It has the UI geometry (`sSliceArray.asSlice[0]`), the dwell time (`sRXSPEC.alDwellTime[0]`) and the `.seq` file name (`sWipMemBlock.tFree`).
   - `_INF` lists each event block with the time of each event. Its `Freq/Phase` column gives the frequency and phase of each RF and ADC event. The header of each ADC (`adc MeasHeader`) has the MDH fields, including the loop counters, the slice position (`sSD.sSlicePosVec`) and the rotation as a quaternion (`sSD.aflQuaternion`).
-  - `_INF` gives the rotation of each event block as a matrix with rows eP, eR and eS: the physical direction of the logical axes P (the `.seq` x axis, readout), R (the `.seq` y axis, phase encode) and S (the `.seq` z axis, slice). The physical gradients match this matrix (S2 case 2). The ADC header quaternion uses a different convention: transverse gives the identity matrix with quaternion (0.707, 0, 0, 0.707), and sagittal gives quaternion (0.5, 0.5, 0.5, 0.5).
+  - `_INF` gives the rotation of each event block as a matrix with rows eP, eR and eS: the physical direction of the logical axes P (the `.seq` x axis, readout), R (the `.seq` y axis, phase encode) and S (the `.seq` z axis, slice). The physical gradients match this matrix in every orientation of S3. Every block that plays an event has the same matrix; the 20 µs start block, which plays nothing, shows the identity matrix. The slice row is eS = −(dSag, −dCor, −dTra) of the slice normal in `sSliceArray.asSlice[0].sNormal`. The ADC header quaternion uses a different convention: transverse gives the identity matrix with quaternion (0.707, 0, 0, 0.707), and sagittal gives quaternion (0.5, 0.5, 0.5, 0.5).
   - **Where the UI shift goes.** The interpreter does not put the UI shift in `Freq/Phase`: the frequency stays 0 for every event. It puts the shift in the P/R/S column of each frequency/phase event (`[sSRF01zSet]: P/R/S`), on the logical axes, the same for every event of the sequence. The value is 18286.07 for each mm of shift. This agrees with γ × shift in Hz/(mT/m) (γ = 42.576 MHz/T, the pypulseq value) × 2³²/10⁷, which is probably the NCO frequency unit; the files do not document the unit. In every S2 run (head first supine, transverse and sagittal, shifts on all three logical axes and of both signs), the shift was P/R/S = M · (dSag, −dCor, −dTra), with M the `_INF` matrix and dSag, dCor, dTra the UI position in `sSliceArray.asSlice[0].sPosition` of the `.pro` file.
   - **The sign in the UI can differ from the stored position.** In S2, a transverse readout shift entered as +10 mm in POET was stored as dSag −10, and −20 mm as dSag +20. A transverse phase-encode shift, and a sagittal slice or phase-encode shift, kept its sign in `sPosition`. Use the `.pro` values, not the UI values, for the expected shifts.
   - **The simulator does not show the offset frequency.** With a UI shift, `_NC1`, `_RFP`, `_RP2` and every other waveform file are the same, bit for bit, as without the shift. The DSP probably calculates the frequency of each event while it plays, as γ × (gradient on each logical axis × shift on that axis), and the simulator does not model this. The offset of an event is therefore a calculated value: the P/R/S shift of the event × the `.seq` gradient during the event. Only the scanner (test 9) measures it.
@@ -266,14 +270,39 @@ and the readout.
 Pass when each physical waveform matches within 1 %, with no change in timing,
 and the rotation is the same in every block.
 
-Result for sagittal (2026-09-16, from the isocenter runs of S2 case 2, with
-`5mm_bw260` and `3mm_bw260`): pass. X = −S, Y = R and Z = P, every plateau
-within 0.001 %.
+Result (2026-09-16): pass in every orientation. Sagittal is from the isocenter
+runs of S2 case 2 (`5mm_bw260` and `3mm_bw260`); transverse is from S1; the
+others are `5mm_bw260` runs at isocenter. In each run, over all 10 TRs, every
+physical axis matches the rotated `.seq` gradients within 0.23 µT/m at every
+sample (every plateau within 0.001 %), so the timing does not change. The
+matrix is orthonormal with determinant +1, and the same in every block that
+plays an event.
+
+| Orientation | `.pro` geometry | eP | eR | eS |
+|---|---|---|---|---|
+| Transverse (S1) | normal Tra 1 | X | Y | Z |
+| Sagittal (S2) | normal Sag 1 | Z | Y | −X |
+| Coronal | normal Cor 1 | −Z | −X | Y |
+| T>C 20° | normal (0, −0.342, 0.940) | X | (0, 0.940, 0.342) | (0, −0.342, 0.940) |
+| T>C 20° >S 15° | normal (−0.259, −0.330, 0.908) | (0.966, 0.089, −0.243) | (0, 0.940, 0.342) | (0.259, −0.330, 0.908) |
+| Transverse, in-plane 30° | `dInPlaneRot` 0.5236 | (0.866, 0.5, 0) | (−0.5, 0.866, 0) | Z |
+| Transverse, phase encode R>>L | `dInPlaneRot` 1.5708 | Y | −X | Z |
+| Transverse, in-plane 180° (extra) | `dInPlaneRot` 3.1416 | −X | −Y | Z |
+
+The phase-encode swap is an in-plane rotation of 90°: the readout plays on Y,
+and the 180° select gradient and the crushers play on X. The extra 180° run
+reverses both in-plane axes without swapping them.
+
+S4 case 1 needs a reference run in its own orientation (double-oblique with
+in-plane 30°, at isocenter), which is not run yet. S4 case 2 can use the
+phase-encode swap run as its reference.
 
 ### S4. Rotation and translation together
 
-1. Double-oblique (T>C 20° and >S 15°), in-plane 30°, with a UI shift of dSag 13 mm and dCor 7 mm. The shift has no H/F component, because POET in IDEA applies an H/F shift as a table move. The oblique rotation spreads it over P, R and S, so this is the test of a shift on all three logical axes. Expected P/R/S shift: M · (dSag, −dCor, −dTra), with M the matrix in `_INF`. Expected offset of each event: γ × its `.seq` gradient × its P/R/S shift.
-2. Phase-encode direction swapped (R>>L), shifted 10 mm along the new phase-encode direction. The 180° should take the offset, and the ADC should not.
+1. Double-oblique (T>C 20° and >S 15°), in-plane 30°, with a UI shift of dSag 13 mm and dCor 7 mm: on the console, **Head 0, Left +13, Anterior −7 mm** (Siemens stores Left, Posterior and Head as positive dSag, dCor and dTra; check the `.pro` values after you enter them). The shift has no H/F component, because POET in IDEA applies an H/F shift as a table move. The oblique rotation spreads it over P, R and S, so this is the test of a shift on all three logical axes. Expected P/R/S shift: M · (dSag, −dCor, −dTra), with M the matrix in `_INF`. Expected offset of each event: γ × its `.seq` gradient × its P/R/S shift. Simulate the same orientation at isocenter first, as the reference.
+
+   Predicted values, with M built from the S3 double-oblique matrix and a 30° in-plane rotation within its plane (eP = (0.8365, 0.5465, −0.0396), eR = (−0.4830, 0.7695, 0.4178), eS = (0.2588, −0.3304, 0.9077); confirm M with the reference run): P/R/S = +7.049 / −11.665 / +5.677 mm (`_INF` 128901.35 / −213312.07 / 103813.88), offsets 90° +1135 Hz, 180° −2333 Hz, ADC +3671 Hz.
+2. Phase-encode direction swapped (R>>L), shifted 10 mm along the new phase-encode direction: on the console, **Head 0, Left +10, Anterior 0 mm** (dSag 10). With the S3 matrix of this orientation, P/R/S = 0 / −10 / 0 mm: the 180° should take −2000 Hz, and the ADC and the 90° should take 0. The S3 phase-encode swap run is the reference.
 
 Pass when every P/R/S shift and calculated offset matches within 1 %.
 
@@ -423,6 +452,32 @@ or the sequence unit test reports, for the transverse case and for the
 double-oblique case of S3. The physical axes carry different loads once the FOV
 is rotated, which the offline PNS prediction of `seq-report` does not cover: it
 uses the logical waveforms.
+
+Result (2026-09-16, `5mm_bw260` at isocenter, from the S2 and S3 runs): no
+stimulation, gradient-limit or duty-cycle message in any orientation. Every run
+passed the simulator's gradient amplitude and slew rate checks (limits of the
+system configuration: 80 mT/m and 200 T/m/s on each axis) and reported the PNS
+level "No stimulation". The simulator files have no output of the sequence unit
+test. The log of the runs with `/MDH+` has one warning, "setting measurement
+type to: MR_PARC_RAID_MDHONLY", which comes from the MDH output, not from the
+gradients.
+
+| Orientation | Relative PNS level (threshold / limit) | Peak gradient X / Y / Z (mT/m) | Peak slew rate X / Y / Z (T/m/s) |
+|---|---|---|---|
+| Transverse | 0.541 / 0.433 | 19.95 / 19.85 / 19.90 | 49.9 / 49.6 / 49.7 |
+| Transverse, in-plane 180° | 0.541 / 0.433 | 19.95 / 19.85 / 19.90 | 49.9 / 49.6 / 49.7 |
+| Sagittal | 0.543 / 0.434 | 19.90 / 19.85 / 19.95 | 49.7 / 49.6 / 49.9 |
+| T>C 20° | 0.548 / 0.438 | 19.95 / 18.65 / 18.70 | 49.9 / 46.6 / 46.7 |
+| Transverse, in-plane 30° | 0.552 / 0.442 | 17.28 / 17.19 / 19.90 | 43.2 / 43.0 / 49.7 |
+| T>C 20° >S 15° | 0.555 / 0.444 | 19.27 / 18.65 / **22.91** | 48.2 / 46.6 / **57.3** |
+| Transverse, phase encode R>>L | 0.585 / 0.468 | 19.85 / 19.95 / 19.90 | 49.6 / 49.9 / 49.7 |
+| Coronal | **0.606 / 0.485** | 19.85 / 19.90 / 19.95 | 49.6 / 49.7 / 49.9 |
+
+The PNS level is highest when the crushers play on X (phase encode R>>L, and
+coronal, where R is −X). In the double-oblique case, Z carries parts of all
+three logical gradients and goes above the 20 mT/m and 50 T/m/s cap of each
+logical axis. Only `5mm_bw260` is simulated; the 3 mm crushers and slice
+rephaser stay at 20 mT/m for longer (scanner test 16, item 6).
 
 ## Where each test runs
 
@@ -575,7 +630,7 @@ In a fat/water phantom, edge scans for the fat signal should show the fat column
 ### 14. Gradient load, PNS and acoustics
 
 1. Run all six versions. Record any PNS warning, gradient heating or duty-cycle message, and a qualitative note on acoustic noise.
-2. Every gradient is at most 20 mT/m with slew rate at most 50 T/m/s. The largest are the readout prephaser (20 mT/m for 1.6–1.8 ms), the slice rephaser (19.9 mT/m for 1.1–1.6 ms), the crushers (20 mT/m for 1.1 ms at 5 mm and 1.6 ms at 3 mm) and the 400 Hz/pixel readout (18.7 mT/m for 2.5 ms).
+2. Every gradient is at most 20 mT/m with slew rate at most 50 T/m/s on each logical axis. In an oblique orientation a physical axis can carry more (S12: 22.9 mT/m and 57.3 T/m/s on Z, double-oblique). The largest are the readout prephaser (20 mT/m for 1.6–1.8 ms), the slice rephaser (19.9 mT/m for 1.1–1.6 ms), the crushers (20 mT/m for 1.1 ms at 5 mm and 1.6 ms at 3 mm) and the 400 Hz/pixel readout (18.7 mT/m for 2.5 ms).
 3. If the scanner reports a PNS level, compare it with the offline SAFE prediction made with the `.asc` file from Setup. Offline, with the example hardware only (not a real scanner), every version peaks at about 44 %, on the y axis (the crushers).
 
 Pass when no version is refused, and any PNS warning, heating message or acoustic observation is recorded.
@@ -623,7 +678,7 @@ for example `5mm_bw260`.
 |---|---|---|---|---|---|
 | S1 | All six (step 1); 5mm_bw260 (steps 2–4) | 2026-09-16 | IDEA NXVA60A_336701 (NUMARIS/X build 2023-09-04) / interpreter version not recorded / `021_XR_2Tx_128Rx` | Pass | `.seq` files identical to the output of commit 15aa5d2. Geometry: readout FOV 128 mm; phase FOV 3.9 % and slice 5.0 mm (5 mm versions), 2.3 % and 3.0 mm (3 mm versions). Minimum UI phase FOV: nominally about 6.9 %, but the field is locked: an entered value reverts to 3.9 % or 2.3 %. Preparation: no errors or warnings; peak 19.95 mT/m and 49.9 T/m/s. Waveforms: every gradient plateau within 0.001 % and every lobe area within 0.02 % of the `.seq` file, in all 10 TRs; ADC 512 samples, 7.5 µs dwell, 3840 µs, 256 µs into the readout block. Time shift: none inside the blocks; a 20 µs frequency/phase block after a 1000 µs lead-in, before block 1 only. Frequency 0 for every RF and ADC event; phase 0° (90°, ADC) and 90° (180°). Rotation matrix identity in every block. Reference voltage 250 V; RF on two transmit channels (see S11). |
 | S2 | 5mm_bw260 (cases 0 to 4b); 3mm_bw260 (cases 1 and 2) | 2026-09-16 | As S1 | Pass (every case) | Case 0 (transverse, isocenter): P/R/S shift 0 on every event; frequency 0 everywhere; `_INF` event rows the same as S1. Case 1 (transverse, dCor 10 mm): P/R/S 0 / −182860.70 / 0 (R −10 mm) on all 61 frequency/phase events; `Freq/Phase` unchanged; every waveform file the same as case 0, bit for bit, including `_NC1`, `_RFP` and `_RP2`. Calculated 90° / 180° / ADC offset (Hz), case 1: 0 / −2000 / 0. Case 2: a transverse H/F shift became a table move in POET, so case 2 used a sagittal orientation: dSag 10 mm gave P/R/S 0 / 0 / −182860.70 (S −10 mm) on every event of the 90°, 180° and ADC and on the first block; waveform files the same as the sagittal isocenter run; calculated offsets −2000 / 0 / 0 Hz. Case 3 (dSag 20 mm; entered as −20 mm in POET): P/R/S +365721.41 / 0 / 0 (P +20 mm); offsets 0 / 0 / +10417 Hz. Extra case 3 run (dSag −10 mm; entered as +10 mm): P −10 mm; offsets 0 / 0 / −5208 Hz. Case 4a (dSag 7, dCor 13 mm, not the planned 13 and 7): P/R/S +128002.49 / −237718.91 / 0 (+7 / −13 mm); offsets 0 / −2600 / +3646 Hz. Case 4b (sagittal, dSag 11, dCor 7 mm): P/R/S 0 / −128002.49 / −201146.77 (0 / −7 / −11 mm); offsets −2200 / −1400 / 0 Hz. 3 mm (`dThickness` and `dPhaseFOV` 3.0 mm): case 1 R −10 mm, offsets 0 / −3333 / 0 Hz, waveforms as in the `3mm_bw260` `.seq` file (plateaus within 0.001 %); case 2 (sagittal) S −10 mm, offsets −3333 / 0 / 0 Hz, waveform files the same as the 3 mm sagittal isocenter run. In cases 3 to 4b and the 3 mm runs, `Freq/Phase` and the other `_INF` event rows were the same as in the unshifted run, and the ADC headers gave the stored position. Table position (`lPtabAbsStartPosZ`) 0 in every run. Simulations with `/RFP+` (and `/MDH+` from case 2). |
-| S3 | 5mm_bw260, 3mm_bw260 (sagittal only) | 2026-09-16 | As S1 | Sagittal: pass | From the isocenter runs of S2 case 2, both widths. `_INF` matrix eP = Z, eR = Y, eS = −X; ADC header quaternion (0.5, 0.5, 0.5, 0.5). Physical gradients X = −S, Y = R, Z = P, every plateau within 0.001 %. Transverse (S1): identity matrix, quaternion (0.707, 0, 0, 0.707). |
+| S3 | 5mm_bw260 (every orientation); 3mm_bw260 (sagittal) | 2026-09-16 | As S1 | Pass | Transverse (S1), sagittal (S2 case 2 references), coronal, T>C 20°, T>C 20° >S 15°, in-plane 30°, phase encode R>>L (in-plane 90°), and an extra in-plane 180°. Every physical axis matches the `_INF` matrix applied to the `.seq` gradients within 0.23 µT/m (plateaus within 0.001 %), all 10 TRs, no timing change; one matrix in every block that plays an event. Matrices in the S3 section. ADC header quaternions: transverse (0.707, 0, 0, 0.707), sagittal (0.5, 0.5, 0.5, 0.5), coronal (0.707, −0.707, 0, 0), T>C 20° (0.696, 0.123, −0.123, 0.696), T>C 20° >S 15° (0.706, 0.031, −0.213, 0.674), in-plane 30° (0.866, 0, 0, 0.5), R>>L (1, 0, 0, 0), in-plane 180° (0.707, 0, 0, −0.707). |
 | S4 | | | | | |
 | S5 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass | All 12 runs of S1 and S2. Frequency/phase event: from 10 µs before to the end of each RF pulse, from 6 µs before to 4 µs after each ADC. RF pulses fill the select flat tops exactly; ADC 6 µs and 14 µs inside the readout flat top. Gradient over every RF pulse and ADC constant (spread 0.0000 %), other axes 0. |
 | S6 | | | | | Column center error: ; FWHM: ; echo phase: |
@@ -632,7 +687,7 @@ for example `5mm_bw260`.
 | S9 | 5mm_bw260 | 2026-09-16 | As S1 | Pass for 5mm_bw260; other versions not run | From S2 case 0. ushKSpaceCentreColumn: 256. Ten ADC headers, 512 samples, `ushAcquisition` 0 to 9, other counters 0; an 11th header with 0 samples after the last ADC. The `3mm_bw260` runs of S2 (shifted or sagittal) give the same counts and 256. |
 | S10 | | | | | Dwell times: |
 | S11 | | | | | Reference voltage: ; V/Vref 90° / 180°: |
-| S12 | | | | | |
+| S12 | 5mm_bw260 | 2026-09-16 | As S1 | Recorded: no messages | Transverse, double-oblique and the other S3 orientations. No stimulation, gradient-limit or duty-cycle message; gradient amplitude and slew rate checks passed (limits 80 mT/m, 200 T/m/s); PNS "No stimulation". Relative PNS level (threshold / limit): transverse 0.541 / 0.433, double-oblique 0.555 / 0.444, highest coronal 0.606 / 0.485. Double-oblique peak on Z: 22.91 mT/m, 57.3 T/m/s. |
 
 ### Scanner
 
