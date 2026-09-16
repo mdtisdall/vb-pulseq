@@ -11,7 +11,7 @@ dependencies = [
 
 [project.scripts]
 vb-spin-echo = "vb_pulseq.spin_echo:main"
-vb-spin-echo-bandwidths = "vb_pulseq.spin_echo:bandwidths_main"
+vb-spin-echo-bandwidths = "vb_pulseq.bandwidths:main"
 seq-report = "vb_pulseq.report:main"
 
 [build-system]
