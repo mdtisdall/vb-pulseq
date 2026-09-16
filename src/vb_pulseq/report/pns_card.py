@@ -173,6 +173,7 @@ def _pns_html(p: dict) -> str:
         "samples, it draws the maximum of each run. "
         f"{zoom_note}The model can be inaccurate, and the scanner's own stimulation monitor "
         "decides: record the PNS level that the scanner reports. "
+        "Click the chart to mark the centre for the zoom buttons. "
         "Drag across the chart to zoom to that range. Hold Shift and drag, or scroll "
         "sideways, to pan.</p>"
     )

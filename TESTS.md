@@ -2555,19 +2555,19 @@ markup with the id HTML-escaped in `data-zoom-for`.
 
 **Checks:** The report has the zoom button group directly before each line
 chart's `<svg>` element (the sequence diagram, the gradient spectrum, the
-PNS chart and each RF pulse profile), the drag-to-zoom and shift-drag-to-pan
-sentence once in each of those charts' cards, and no zoom controls in the
-column cross-section card.
+PNS chart and each RF pulse profile), the zoom and pan help text once in each
+of those charts' cards, and no zoom controls in the column cross-section card.
 
 **How:** The test writes the report. For the SVG id "diagram",
 "spectrum-diagram", "pns-diagram" and each "pulse-diagram-*" id that the
 page has, it checks that the markup from `_zoom_controls` for that id
 appears exactly once in the page, and that the `<div class="chart">`
 element with that `<svg>` comes right after it. It checks that the column
-cross-section card's text has no `data-zoom-for`. It checks that the
-sentence "Drag across the chart to zoom to that range. Hold Shift and drag,
-or scroll sideways, to pan." appears exactly once in each of the sequence
-diagram, gradient spectrum, PNS and RF pulse profiles cards.
+cross-section card's text has no `data-zoom-for`. It checks that the text
+"Click the chart to mark the centre for the zoom buttons. Drag across the
+chart to zoom to that range. Hold Shift and drag, or scroll sideways, to pan."
+is exactly once in each of the sequence diagram, gradient spectrum, PNS and RF
+pulse profiles cards.
 
 **Assumptions:** None beyond the file's assumptions.
 

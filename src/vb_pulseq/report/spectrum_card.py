@@ -118,6 +118,7 @@ def _spectrum_html(spectrum: dict) -> str:
         "check them against the gradient .asc file of the scanner you use. On the dB scale, "
         "each value is 20 log10 of its ratio to the largest RSS value, and values below "
         f"{_fmt(_SPECTRUM_DB_FLOOR)} dB are drawn at {_fmt(_SPECTRUM_DB_FLOOR)} dB. "
+        "Click the chart to mark the centre for the zoom buttons. "
         "Drag across the chart to zoom to that range. Hold Shift and drag, or scroll "
         "sideways, to pan.</p>"
     )

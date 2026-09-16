@@ -60,6 +60,8 @@ button[aria-pressed="true"] { background: var(--ink); color: var(--surface); bor
 .chart .base { stroke: var(--axis); stroke-width: 1; }
 .chart .trace { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .cross { stroke: var(--ink-2); stroke-width: 1; pointer-events: none; }
+.chart .anchor { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3;
+  pointer-events: none; }
 .chart .select { fill: var(--ink); fill-opacity: 0.08; stroke: var(--ink-2); stroke-width: 1;
   pointer-events: none; }
 .chart svg[data-zoomable] { touch-action: pan-y; -webkit-user-select: none; user-select: none; }

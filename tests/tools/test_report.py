@@ -622,7 +622,8 @@ def test_zoom_controls_markup():
 
 
 _ZOOM_HELP_SENTENCE = (
-    "Drag across the chart to zoom to that range. Hold Shift and drag, or scroll sideways, to pan."
+    "Click the chart to mark the centre for the zoom buttons. Drag across the chart to zoom to "
+    "that range. Hold Shift and drag, or scroll sideways, to pan."
 )
 
 

@@ -42,8 +42,11 @@
     let view = xDomain.slice();
     let cursor = null;
     let cross = null;
-    // The x value of the last crosshair position; fixed zooms centre on it.
+    // The x value of the zoom marker, set by a click in the plot or the arrow keys, or null.
+    // The zoom buttons and keys centre on it.
     let anchor = null;
+    // The dashed line that shows the zoom marker.
+    let anchorLine = null;
     // The selection rectangle of a zoom drag.
     let select = null;
     // The active zoom drag {pointerId, startT, startClientX, moved}, or null.
@@ -118,8 +121,27 @@
         fill: "transparent"}, svg);
       select = el("rect", {x: LEFT, y: TOP, width: 0, height: PLOT_BOTTOM - TOP, class: "select",
         visibility: "hidden"}, svg);
+      anchorLine = el("line", {y1: TOP, y2: PLOT_BOTTOM, class: "anchor", visibility: "hidden"},
+        svg);
       cross = el("line", {y1: TOP, y2: PLOT_BOTTOM, class: "cross", visibility: "hidden"}, svg);
+      drawAnchor();
       setCursor(cursor);
+    }
+
+    // Shows the zoom marker when it is in the view.
+    function drawAnchor() {
+      if (anchor === null || anchor < view[0] || anchor > view[1]) {
+        anchorLine.setAttribute("visibility", "hidden");
+        return;
+      }
+      anchorLine.setAttribute("x1", x(anchor));
+      anchorLine.setAttribute("x2", x(anchor));
+      anchorLine.setAttribute("visibility", "visible");
+    }
+
+    function setAnchor(t) {
+      anchor = t;
+      drawAnchor();
     }
 
     function scheduleRender() {
@@ -168,12 +190,6 @@
       const left = cx * r.width / W + (r.left - wrap.left);
       const width = tip.offsetWidth;
       tip.style.left = `${left + 12 + width > wrap.width ? left - 12 - width : left + 12}px`;
-    }
-
-    // Moves the crosshair by a user action, which also moves the anchor.
-    function moveCursor(t) {
-      setCursor(t);
-      if (cursor !== null) anchor = cursor;
     }
 
     // The pointer position in viewBox units.
@@ -254,10 +270,10 @@
           select.setAttribute("width", Math.abs(b - a));
           select.setAttribute("visibility", "visible");
         }
-        moveCursor(valueAtPx(px));
+        setCursor(valueAtPx(px));
         return;
       }
-      moveCursor(inPlot(px, py) ? valueAtPx(px) : null);
+      setCursor(inPlot(px, py) ? valueAtPx(px) : null);
     });
 
     svg.addEventListener("pointerup", ev => {
@@ -266,8 +282,13 @@
       } else if (drag && ev.pointerId === drag.pointerId) {
         const {startT, startClientX, moved} = drag;
         stopGesture();
+        // A click puts the zoom marker there.
+        if (!moved) {
+          setAnchor(valueAtPx(viewBoxPoint(ev)[0]));
+          return;
+        }
         // A drag that ends back within DRAG_PX of its start does not zoom.
-        if (!moved || Math.abs(ev.clientX - startClientX) < DRAG_PX) return;
+        if (Math.abs(ev.clientX - startClientX) < DRAG_PX) return;
         const newView = dragView(startT, valueAtPx(viewBoxPoint(ev)[0]), extent, minSpan);
         if (newView === null) return;
         view = newView;
@@ -318,8 +339,10 @@
       const step = (view[1] - view[0]) / 100;
       const modified = ev.ctrlKey || ev.metaKey || ev.altKey;
       if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
-        const start = cursor === null ? (view[0] + view[1]) / 2 : cursor;
-        moveCursor(start + (ev.key === "ArrowRight" ? step : -step));
+        // The arrow keys move the zoom marker, and the crosshair with it.
+        const start = anchor ?? cursor ?? (view[0] + view[1]) / 2;
+        setCursor(start + (ev.key === "ArrowRight" ? step : -step));
+        setAnchor(cursor);
         ev.preventDefault();
       } else if (!modified && (ev.key === "+" || ev.key === "=")) {
         zoomBy(2);
@@ -341,7 +364,7 @@
           stopGesture();
         } else {
           setCursor(null);
-          anchor = null;
+          setAnchor(null);
         }
       }
     });

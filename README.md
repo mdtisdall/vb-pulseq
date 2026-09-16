@@ -69,7 +69,8 @@ about 30 s.
 Each line chart (the sequence diagram, the gradient spectrum, the PNS chart
 and each RF pulse profile) has zoom buttons: ×10 and ×2 zoom in, ×0.5 and ×0.1
 zoom out, and Reset goes back to the view that the page opened with. A zoom
-button centres on the last crosshair position, or on the centre of the view.
+button centres on the dashed marker that a click on the chart puts down, or on
+the centre of the view when there is no marker. The arrow keys move the marker.
 Drag across a chart to zoom to that range. Hold Shift and drag, or scroll
 sideways, to pan. A vertical scroll still scrolls the page. With a chart
 focused, `+` or `=` zooms in ×2, `-` zooms out ×0.5, and `0` resets.
