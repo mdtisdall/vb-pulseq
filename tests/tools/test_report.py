@@ -9,9 +9,20 @@ from types import SimpleNamespace
 import numpy as np
 import pypulseq as pp
 import pytest
+from synthetic import (
+    CENTER,
+    DWELL,
+    NUM_SAMPLES,
+    SYSTEM,
+    WIDTH,
+    block_pulse,
+    readout,
+    spin_echo_sequence,
+)
 
 from vb_pulseq import column, pns, report, spin_echo
 from vb_pulseq.report import markup, pns_card
+from vb_pulseq.report.pathways_card import pathway_data
 
 ONE_TR = spin_echo.SpinEchoParams(num_averages=1)
 
@@ -359,6 +370,120 @@ def test_column_data_no_refocusing_reason(tmp_path):
         '<p class="muted">No column cross-section: '
         "no refocusing pulse with a profile on a different axis.</p>" in page
     )
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_pathway_data_follows_the_prephaser_position(position):
+    gx, _, balance = readout()
+    delta_k = gx.amplitude * DWELL
+    seq = spin_echo_sequence(prephaser_position=position)
+    seq.set_definition("SliceThickness", WIDTH)
+
+    data = pathway_data(seq)
+    assert data["reason"] is None
+    assert data["readout_axis"] == "x"
+    assert data["echo_zero_found"] is True
+    assert data["echo_sample"] == pytest.approx(CENTER, abs=1e-3)
+    assert data["delta_k_per_m"] == pytest.approx(delta_k, rel=1e-3)
+    assert data["units"] == {"x": "Δk", "y": "cycles/W", "z": "cycles/W"}
+    assert [p["name"] for p in data["pathways"]] == [
+        "echo",
+        "not refocused",
+        "refocusing FID 1",
+    ]
+
+    by_name = {p["name"]: p for p in data["pathways"]}
+    assert by_name["echo"]["at_echo"]["x"] == pytest.approx(0, abs=1e-3)
+    expected_fid1_x = {"before": balance / delta_k, "after": 0}[position]
+    assert by_name["refocusing FID 1"]["at_echo"]["x"] == pytest.approx(expected_fid1_x, abs=1e-2)
+    expected_not_refocused_x = {"before": 2 * balance / delta_k, "after": 0}[position]
+    assert by_name["not refocused"]["at_echo"]["x"] == pytest.approx(
+        expected_not_refocused_x, abs=1e-2
+    )
+    assert by_name["not refocused"]["at_echo"]["y"] == pytest.approx(6, abs=1e-3)
+    assert by_name["echo"]["min_abs"]["x"]["sample"] == CENTER
+
+    assert len(data["lanes"]) == 3
+    for lane in data["lanes"]:
+        assert 0 in lane["ticks"]
+        assert len(lane["segments"][0]) == NUM_SAMPLES
+
+
+def test_pathway_data_without_refocusing():
+    gx, adc, balance = readout()
+    seq = pp.Sequence(SYSTEM)
+    seq.add_block(block_pulse("excitation", math.pi / 2))
+    seq.add_block(pp.make_trapezoid(channel="x", area=-balance, system=SYSTEM))
+    seq.add_block(gx, adc)
+
+    data = pathway_data(seq)
+    assert [p["name"] for p in data["pathways"]] == ["echo"]
+    assert len(data["lanes"]) == 1
+    echo = data["pathways"][0]
+    assert echo["inversion_blocks"] == []
+    assert echo["start_block"] == 1
+
+
+def test_pathway_data_without_slice_thickness_definition():
+    data = pathway_data(spin_echo_sequence())
+    assert data["width_mm"] is None
+    assert data["units"] == {"x": "Δk", "y": "1/m", "z": "1/m"}
+    by_name = {p["name"]: p for p in data["pathways"]}
+    assert by_name["not refocused"]["at_echo"]["y"] == pytest.approx(6 / WIDTH, rel=1e-3)
+
+
+def _sequence_with_no_adc():
+    return pp.Sequence(SYSTEM)
+
+
+def _sequence_with_adc_before_excitation():
+    _, adc, _ = readout()
+    seq = pp.Sequence(SYSTEM)
+    seq.add_block(adc)
+    seq.add_block(block_pulse("excitation", math.pi / 2))
+    return seq
+
+
+def _sequence_with_no_readout_gradient():
+    _, adc, _ = readout()
+    seq = pp.Sequence(SYSTEM)
+    seq.add_block(block_pulse("excitation", math.pi / 2))
+    seq.add_block(adc)
+    return seq
+
+
+@pytest.mark.parametrize(
+    ("build", "reason"),
+    [
+        (_sequence_with_no_adc, "no ADC"),
+        (_sequence_with_adc_before_excitation, "no excitation pulse before an ADC"),
+        (_sequence_with_no_readout_gradient, "no readout gradient during the ADC"),
+    ],
+    ids=["no ADC", "no excitation pulse before an ADC", "no readout gradient during the ADC"],
+)
+def test_pathway_data_reasons(build, reason):
+    data = pathway_data(build())
+    assert data["reason"] == reason
+    assert data["pathways"] == []
+    assert data["lanes"] == []
+    assert data["num_differ"] == 0
+
+
+def test_pathway_data_counts_adcs_that_differ():
+    def two_spin_echoes(second_fraction):
+        seq = spin_echo_sequence()
+        other = spin_echo_sequence(prephaser_fraction=second_fraction)
+        for block_id in other.block_events:
+            seq.add_block(other.get_block(block_id))
+        return seq
+
+    differing = pathway_data(two_spin_echoes(0.9))
+    assert differing["num_adcs"] == 2
+    assert differing["num_differ"] == 1
+
+    same = pathway_data(two_spin_echoes(1.0))
+    assert same["num_adcs"] == 2
+    assert same["num_differ"] == 0
 
 
 def test_spectrum_data_for_spin_echo(default_seq):
