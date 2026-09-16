@@ -12,7 +12,9 @@
     return node;
   };
   const text = (attrs, content, parent) => { el("text", attrs, parent).textContent = content; };
-  const {fmt, niceTicks, valueAt} = ChartMath;
+  const {fmt, niceTicks, valueAt, visiblePoints} = ChartMath;
+  // A line segment draws at most 4 * BUCKETS + 2 of its points in the view (see visiblePoints).
+  const BUCKETS = 2 * PLOT_W;
 
   // One lane chart: the grid, the x axis, the lanes, the crosshair and tooltip, and
   // arrow-key/Escape navigation. `svg`, `chart` and `tip` are existing DOM elements;
@@ -72,7 +74,8 @@
               style: stroke}, g);
           }
         } else {
-          for (const seg of lane.segments) {
+          for (const segment of lane.segments) {
+            const seg = visiblePoints(segment, view[0], view[1], BUCKETS);
             if (seg.length < 2) continue;
             const d = "M" + seg.map(([t, v]) => `${x(t).toFixed(2)},${y(v).toFixed(2)}`).join("L");
             el("path", {d, class: "trace", style: stroke}, g);

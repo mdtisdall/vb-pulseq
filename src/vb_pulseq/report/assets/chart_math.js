@@ -36,6 +36,73 @@ const ChartMath = (() => {
     return lane.fill;
   }
 
-  return {fmt, niceTicks, valueAt};
+  // Returns the points of one segment that must actually be drawn for the
+  // view [lo, hi]: points outside the view are dropped (keeping one point
+  // just past each edge so the edge-to-point line still draws), and when
+  // there are far more points than pixels the rest are decimated into
+  // `buckets` equal-width bins, keeping each bin's first, last, smallest and
+  // largest value so peaks are never lost.
+  function visiblePoints(points, lo, hi, buckets) {
+    const n = points.length;
+    if (n === 0) return [];
+    if (points[n - 1][0] < lo || points[0][0] > hi) return [];
+
+    // i0: largest index with x <= lo, or 0 if there is none.
+    let i0 = 0;
+    if (points[0][0] <= lo) {
+      let a = 0, b = n - 1;
+      while (a < b) {
+        const mid = (a + b + 1) >> 1;
+        if (points[mid][0] <= lo) a = mid; else b = mid - 1;
+      }
+      i0 = a;
+    }
+
+    // i1: smallest index with x >= hi, or the last index if there is none.
+    let i1 = n - 1;
+    if (points[n - 1][0] >= hi) {
+      let a = 0, b = n - 1;
+      while (a < b) {
+        const mid = (a + b) >> 1;
+        if (points[mid][0] >= hi) b = mid; else a = mid + 1;
+      }
+      i1 = a;
+    }
+
+    if (i1 - i0 + 1 <= 4 * buckets) return points.slice(i0, i1 + 1);
+
+    // One pass over the interior points, tracking per-bin the first, last,
+    // min-value and max-value indices without allocating an array per bin.
+    const bins = new Array(buckets);
+    const span = hi - lo;
+    for (let i = i0 + 1; i < i1; i++) {
+      const x = points[i][0], v = points[i][1];
+      const bin = Math.min(buckets - 1, Math.max(0, Math.floor((x - lo) / span * buckets)));
+      const b = bins[bin];
+      if (!b) {
+        bins[bin] = {firstIdx: i, lastIdx: i, minIdx: i, minVal: v, maxIdx: i, maxVal: v};
+      } else {
+        b.lastIdx = i;
+        if (v < b.minVal) { b.minVal = v; b.minIdx = i; }
+        if (v > b.maxVal) { b.maxVal = v; b.maxIdx = i; }
+      }
+    }
+
+    const result = [points[i0]];
+    for (let bin = 0; bin < buckets; bin++) {
+      const b = bins[bin];
+      if (!b) continue;
+      const idxs = [b.firstIdx, b.minIdx, b.maxIdx, b.lastIdx].sort((x, y) => x - y);
+      let prev = -1;
+      for (const idx of idxs) {
+        if (idx !== prev) result.push(points[idx]);
+        prev = idx;
+      }
+    }
+    result.push(points[i1]);
+    return result;
+  }
+
+  return {fmt, niceTicks, valueAt, visiblePoints};
 })();
 if (typeof module !== "undefined") module.exports = ChartMath;
