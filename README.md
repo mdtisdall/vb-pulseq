@@ -68,4 +68,6 @@ about 30 s.
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.
 
+What each CI check tests, and its assumptions: [TESTS.md](TESTS.md).
+
 Planned work: [TODO.md](TODO.md).
