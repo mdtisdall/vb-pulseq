@@ -27,8 +27,9 @@ crushers use 3 cycles so that every version fits TE 20 ms.
 bandwidth (100, 260, 400 Hz/pixel), all at TE 20 ms and TR 5 s with 10 averages.
 Each average is one TR. The block with the ADC of average i sets the AVG
 counter to i (0-based), so the raw data header of each ADC gives its average.
-`shortest_tr` gives the shortest TR. `vb-spin-echo-bandwidths` prints the readout
-bandwidths that fit, with the shortest TE for each.
+`shortest_tr` gives the shortest TR. The `vb-spin-echo-bandwidths` command
+(`vb_pulseq.bandwidths`) prints the readout bandwidths that fit, with the
+shortest TE for each.
 
 The column is positioned on the scanner UI. Gradients are in logical
 coordinates (x = readout, y = phase encode, z = slice) and the RF pulses and
@@ -57,7 +58,6 @@ from vb_pulseq.seq_utils import TIME_TOLERANCE, sample_time
 # rotation or scaling.
 UI_POSITIONING_FLAGS = ("NOPOS", "NOROT", "NOSCL")
 
-FAT_SHIFT_PPM = 3.4
 ADC_DELAY_RASTER = 1e-6  # s, the .seq file stores ADC delays in µs
 
 
@@ -118,9 +118,6 @@ VARIANTS = {
         for bandwidth in BANDWIDTHS
     )
 }
-
-# Bandwidths that `vb-spin-echo-bandwidths` prints by default, Hz/pixel.
-TABLE_BANDWIDTHS = (50, 75, 100, 125, 150, 200, 260, 300, 350, 400, 425, 450)
 
 
 def _round_to_raster(t: float, raster: float) -> float:
@@ -207,7 +204,7 @@ class EchoTiming:
     shortest_te: float  # s
 
 
-def _column_events(params: SpinEchoParams, system: pp.Opts) -> ColumnEvents:
+def column_events(params: SpinEchoParams, system: pp.Opts) -> ColumnEvents:
     """Excitation, slice rephaser, refocusing pulse and crusher. Designs the SLR pulses."""
     # Same duration, time-bandwidth product and thickness for both pulses, so
     # both select gradients have the same amplitude.
@@ -272,7 +269,7 @@ def _readout_prephaser(
     return gx_pre
 
 
-def _readout_events(params: SpinEchoParams, system: pp.Opts) -> ReadoutEvents:
+def readout_events(params: SpinEchoParams, system: pp.Opts) -> ReadoutEvents:
     """Readout gradient, its ADC, and the prephaser that goes before the 180°."""
     gx, adc = _readout_gradient_and_adc(params, system)
     gx_pre = _readout_prephaser(gx, adc, system)
@@ -313,7 +310,7 @@ def _rf_center(rf: SimpleNamespace) -> float:
     return rf.delay + pp.calc_rf_center(rf)[0]
 
 
-def _echo_timing(column: ColumnEvents, readout: ReadoutEvents, system: pp.Opts) -> EchoTiming:
+def echo_timing(column: ColumnEvents, readout: ReadoutEvents, system: pp.Opts) -> EchoTiming:
     """Shortest excitation center -> refocusing center and refocusing center -> echo sample
     times, from the block start times of a TR with no TE fill, and the shortest TE they
     allow: twice the longer half, rounded up so that TE/2 stays on the block raster."""
@@ -337,7 +334,7 @@ def _repetition_blocks(
 
     Raises ValueError when TE is too short for these settings.
     """
-    echo = _echo_timing(column, readout, system)
+    echo = echo_timing(column, readout, system)
     if params.te < echo.shortest_te - TIME_TOLERANCE:
         raise ValueError(
             f"TE {params.te * 1e3:g} ms is too short for these RF, crusher and readout "
@@ -358,7 +355,7 @@ def shortest_tr(params: SpinEchoParams | None = None, system: pp.Opts | None = N
     params = params or SpinEchoParams()
     system = system or design_system()
     blocks = _repetition_blocks(
-        params, _column_events(params, system), _readout_events(params, system), system
+        params, column_events(params, system), readout_events(params, system), system
     )
     duration = sum(pp.calc_duration(*b) for b in blocks.values())
     return _ceil_to_raster(duration, system.block_duration_raster)
@@ -371,8 +368,8 @@ def build_sequence(
     system = system or design_system()
     seq = pp.Sequence(system)
 
-    column = _column_events(params, system)
-    readout = _readout_events(params, system)
+    column = column_events(params, system)
+    readout = readout_events(params, system)
     blocks = _repetition_blocks(params, column, readout, system)
     raster = system.block_duration_raster
     repetition_duration = sum(pp.calc_duration(*b) for b in blocks.values())
@@ -411,87 +408,6 @@ def build_sequence(
     seq.set_definition("ReadoutOversamplingFactor", params.readout_oversampling)
     seq.set_definition("BandwidthPerPixel", 1 / (readout.adc.num_samples * readout.adc.dwell))
     return seq
-
-
-def bandwidth_table(bandwidths=TABLE_BANDWIDTHS, system: pp.Opts | None = None) -> list[dict]:
-    """Readout timing and the shortest TE for each column width, one row for each bandwidth.
-
-    A row for a bandwidth whose readout gradient is above the system limit has
-    only "requested" and "error".
-    """
-    system = system or design_system()
-    columns = {
-        width: _column_events(SpinEchoParams(slice_thickness=thickness), system)
-        for width, thickness in COLUMN_WIDTHS.items()
-    }
-    fat_shift_hz = FAT_SHIFT_PPM * 1e-6 * system.gamma * system.B0
-    rows = []
-    for requested in bandwidths:
-        params = SpinEchoParams(bandwidth_per_pixel=requested)
-        try:
-            readout = _readout_events(params, system)
-        except ValueError as err:
-            rows.append({"requested": requested, "error": str(err)})
-            continue
-        adc = readout.adc
-        bandwidth = 1 / (adc.num_samples * adc.dwell)
-        rows.append(
-            {
-                "requested": requested,
-                "bandwidth_per_pixel": bandwidth,  # Hz
-                "dwell": adc.dwell,  # s
-                "adc_time": adc.num_samples * adc.dwell,  # s
-                "readout_gradient": readout.gx.amplitude,  # Hz/m
-                "shortest_te": {  # s
-                    width: _echo_timing(column, readout, system).shortest_te
-                    for width, column in columns.items()
-                },
-                "fat_shift_pixels": fat_shift_hz / bandwidth,
-            }
-        )
-    return rows
-
-
-def bandwidths_main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        description="Print the readout bandwidths that fit vb-spin-echo, with the shortest "
-        "TE for each column width."
-    )
-    parser.add_argument(
-        "bandwidths", nargs="*", type=float, default=list(TABLE_BANDWIDTHS), help="Hz/pixel"
-    )
-    args = parser.parse_args(argv)
-
-    params = SpinEchoParams()
-    system = design_system()
-    te = params.te
-    widths = list(COLUMN_WIDTHS)
-    print(
-        f"FOV {params.fov_readout * 1e3:g} mm, {params.readout_matrix} pixels, "
-        f"{params.readout_oversampling}x oversampling, TE {te * 1e3:g} ms, gradients up to "
-        f"{system.max_grad / system.gamma * 1e3:g} mT/m and {system.max_slew / system.gamma:g} T/m/s"
-    )
-    header = (
-        f"{'BW/px Hz':>9} {'dwell us':>9} {'ADC BW kHz':>11} {'ADC ms':>7} {'Gx mT/m':>8} "
-        + " ".join(f"{'TEmin ' + w + ' ms':>14}" for w in widths)
-        + f" {'fits TE':>9} {'fat px':>7} {'rel SNR':>8}"
-    )
-    print(header)
-    for row in bandwidth_table(args.bandwidths, system):
-        if "error" in row:
-            print(f"{row['requested']:>9g}  readout gradient exceeds the system limit")
-            continue
-        fits = [w for w in widths if te >= row["shortest_te"][w] - TIME_TOLERANCE]
-        fits_text = "all" if len(fits) == len(widths) else (", ".join(fits) or "none")
-        print(
-            f"{row['bandwidth_per_pixel']:>9.0f} {row['dwell'] * 1e6:>9.2f} "
-            f"{1 / row['dwell'] / 1e3:>11.1f} {row['adc_time'] * 1e3:>7.2f} "
-            f"{row['readout_gradient'] / system.gamma * 1e3:>8.2f} "
-            + " ".join(f"{row['shortest_te'][w] * 1e3:>14.2f}" for w in widths)
-            + f" {fits_text:>9} {row['fat_shift_pixels']:>7.2f} "
-            f"{math.sqrt(100 / row['bandwidth_per_pixel']):>8.2f}"
-        )
-    print("rel SNR: relative to 100 Hz/pixel. fat px: fat-water shift along the readout.")
 
 
 def main(argv: list[str] | None = None) -> None:
