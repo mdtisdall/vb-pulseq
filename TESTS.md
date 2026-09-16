@@ -2379,9 +2379,10 @@ TR zoom.
 the example hardware is used with no `.asc` file, that the peak is more than
 0 % and less than 100 %, and that it is at least each axis peak. The lanes
 must be all axes, Gx, Gy and Gz. Each lane must be in percent, with a range of
-0 % to 110 %, and have more than 0 and at most 4000 points. The highest point
-of the all-axes lane must be the peak within 0.01 %, and its last point must
-be at the end time. There must be no TR zoom range and no zoom lanes.
+0 % to 110 %, and have more than 0 and at most 100000 points. The highest
+point of the all-axes lane must be the peak within 0.01 %, and its last point
+must be at the end time. There must be no TR zoom range, and the data must
+have no `peak_tr_lanes` key.
 
 **Assumptions:**
 
@@ -2421,15 +2422,10 @@ the tests.
 #### `test_pns_data_zooms_to_the_tr_with_the_highest_pns`
 
 **Checks:** For each position of the peak TR (first, second or third), the
-PNS data zooms to that whole TR, and the zoom lanes are the full lanes limited
-to that TR.
+PNS data's TR zoom range is that whole TR, and the peak time is inside it.
 
 **How:** For peak TR k = 0, 1 and 2, the test makes the PNS data. The zoom
 range must be 50k ms to 50(k + 1) ms, and the peak time must be inside it.
-There must be one zoom lane for each full lane. Each zoom lane must be equal
-to its full lane except for its points, and must have more than 0 and at most
-4000 points, all inside the zoom range. The highest point of the all-axes
-zoom lane must be the peak within 0.01 %.
 
 **Assumptions:**
 
@@ -2441,13 +2437,35 @@ zoom lane must be the peak within 0.01 %.
 **Checks:** Without a TR definition, the PNS data has no TR zoom.
 
 **How:** The test makes the three-TR sequence, removes its TR definition, and
-makes the PNS data. There must be no zoom range and no zoom lanes.
+makes the PNS data. There must be no zoom range, and the data must have no
+`peak_tr_lanes` key.
 
 **Assumptions:** None.
 
+#### `test_pns_lanes_keep_every_sample_above_the_floor`
+
+**Checks:** A PNS lane keeps every raw sample whose value is above the zero
+floor, and still has fewer points than the raw sequence has samples.
+
+**How:** The test uses the three-TR test sequence with the peak in the second
+TR (see "Three-TR test sequences" above). It runs the PNS prediction directly
+and makes the PNS data. For each lane, it takes the raw samples whose value is
+above the zero floor, rounded the same way as the lane's own points. Every one
+of those rounded samples must be among the lane's points, and the lane must
+have fewer points than the raw sequence has samples.
+
+**Assumptions:**
+
+- The test checks only that the above-floor samples survive and that the lane
+  has fewer points than the raw sequence. It does not check that the lane
+  keeps exactly the points that the reduction is meant to keep, such as the
+  neighbors of each above-floor sample or the ends of each zero run.
+  `test_active_samples_keep_the_ends_of_zero_runs` checks that for the
+  reduction function alone, with a short made-up curve.
+
 #### `test_active_samples_keep_the_ends_of_zero_runs`
 
-**Checks:** Reducing a curve for the TR zoom keeps the samples above the
+**Checks:** Reducing a PNS lane keeps the samples above the
 floor, their neighbors, and the first and last sample, and drops the inside of
 each run at or below the floor.
 
@@ -2572,18 +2590,16 @@ at exact multiples of TR.
 #### `test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak`
 
 **Checks:** The PNS zoom of the whole file is one whole TR that holds the PNS
-peak, it is the first TR when the TRs are identical, its lanes are inside the
-TR and do not go above the full lanes, and the page shows the zoom buttons and
-the peak.
+peak, it is the first TR when the TRs are identical, the highest point of the
+all-axes lane inside that TR is the peak, and the page shows the zoom buttons
+and the peak.
 
 **How:** The test takes the zoom range and finds its TR number k. k must be
 from 0 to 9, and the range must be k × TR to (k + 1) × TR within 1 µs. The
-peak time must be inside the range. At TR 5 s, k must be 0. For each lane, the
-zoom lane must have more than 0 and at most 4000 points, all inside the range,
-and its highest point must be at most the highest point of the full lane plus
-0.01 %. The highest point of the all-axes zoom lane must be the peak within
-0.01 %. The page must have the diagram and PNS zoom buttons with the range,
-and a cell with the peak and its time.
+peak time must be inside the range. At TR 5 s, k must be 0. The test takes the
+points of the all-axes lane that fall inside the range, and checks that their
+highest value is the peak within 0.01 %. The page must have the diagram and
+PNS zoom buttons with the range, and a cell with the peak and its time.
 
 **Assumptions:**
 

@@ -469,7 +469,7 @@ def test_pns_data_for_spin_echo(default_seq):
     assert all_axes[-1][0] == data["end_ms"]
     # One TR: nothing to zoom to.
     assert data["peak_tr_ms"] is None
-    assert data["peak_tr_lanes"] == []
+    assert "peak_tr_lanes" not in data
 
 
 def test_max_envelope_keeps_the_maximum_of_each_run():
@@ -506,17 +506,6 @@ def test_pns_data_zooms_to_the_tr_with_the_highest_pns(peak_tr):
     lo, hi = 50 * peak_tr, 50 * (peak_tr + 1)
     assert data["peak_tr_ms"] == pytest.approx([lo, hi])
     assert lo <= data["peak_time_ms"] <= hi
-    assert len(data["peak_tr_lanes"]) == len(data["lanes"])
-    for full, zoom in zip(data["lanes"], data["peak_tr_lanes"], strict=True):
-        points = zoom["segments"][0]
-        without_points = [
-            {k: v for k, v in lane.items() if k != "segments"} for lane in (full, zoom)
-        ]
-        assert without_points[0] == without_points[1]
-        assert 0 < len(points) <= pns_card._PNS_MAX_POINTS
-        assert all(lo <= t <= hi for t, _ in points)
-    zoom_all = data["peak_tr_lanes"][0]["segments"][0]
-    assert max(v for _, v in zoom_all) == pytest.approx(data["peak_percent"], abs=0.01)
 
 
 def test_pns_data_without_a_tr_definition_has_no_zoom():
@@ -524,7 +513,24 @@ def test_pns_data_without_a_tr_definition_has_no_zoom():
     del seq.definitions["TR"]
     data = report.pns_data(seq)
     assert data["peak_tr_ms"] is None
-    assert data["peak_tr_lanes"] == []
+    assert "peak_tr_lanes" not in data
+
+
+def test_pns_lanes_keep_every_sample_above_the_floor():
+    seq = _three_trs(1)
+    p = pns.pns_prediction(seq)
+    data = report.pns_data(seq)
+    by_id = {lane["id"]: lane for lane in data["lanes"]}
+    lane_values = {"pns": p.norm, "gx": p.axes["x"], "gy": p.axes["y"], "gz": p.axes["z"]}
+    for lane_id, values in lane_values.items():
+        lane_points = set(map(tuple, by_id[lane_id]["segments"][0]))
+        expected = {
+            (round(float(t) * 1e3, 4), round(float(100 * v), 2))
+            for t, v in zip(p.t_s, values)
+            if 100 * v > pns_card._PNS_ZERO_PERCENT
+        }
+        assert expected <= lane_points
+        assert len(lane_points) < p.t_s.size
 
 
 def test_active_samples_keep_the_ends_of_zero_runs():
@@ -659,13 +665,9 @@ def test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak(report_at_tr):
     assert lo <= data["peak_time_ms"] <= hi
     if p.tr_s == pytest.approx(5.0):
         assert k == 0  # identical TRs: the first of them
-    for full, zoom in zip(data["lanes"], data["peak_tr_lanes"], strict=True):
-        points = zoom["segments"][0]
-        assert 0 < len(points) <= pns_card._PNS_MAX_POINTS
-        assert all(lo <= t <= hi for t, _ in points)
-        assert max(v for _, v in points) <= max(v for _, v in full["segments"][0]) + 0.01
-    all_axes = data["peak_tr_lanes"][0]["segments"][0]
-    assert max(v for _, v in all_axes) == pytest.approx(data["peak_percent"], abs=0.01)
+    all_axes = data["lanes"][0]["segments"][0]
+    in_window = [v for t, v in all_axes if lo <= t <= hi]
+    assert max(in_window) == pytest.approx(data["peak_percent"], abs=0.01)
 
     page = report_at_tr.page
     label = f"TR with the highest PNS ({lo:g}–{hi:g} ms)</button>"
