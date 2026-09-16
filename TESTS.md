@@ -16,7 +16,8 @@ Each check below has:
   it does not cover. A check can pass while one of its assumptions is false.
 
 When you add, remove or change a test, update this file in the same pull
-request.
+request. CI fails when a test has no entry here (see
+[TESTS.md coverage](#testsmd-coverage)).
 
 Terms used below:
 
@@ -94,6 +95,35 @@ the hook `.claude/hooks/block-main-writes.sh`, at severity warning and above.
 - Only these three files are checked. A new shell script is not checked until
   it is added to the list in `scripts/check`.
 - Info and style findings do not fail the check.
+
+### TESTS.md coverage
+
+**Checks:** TESTS.md has exactly one entry for each test that pytest collects,
+in the section of that test's file, and no entry for a test that does not
+exist.
+
+**How:** pytest lists the tests that it collects, without running them. Each
+test is identified by its file name and its function name. A parametrized
+test is one test. The check reads TESTS.md and takes each level-4 heading
+that is a test name in backticks as an entry. The entry belongs to the test
+file named in the nearest level-3 heading above it. The check then reports:
+
+- each collected test with no entry in its file's section;
+- each entry for a test that pytest does not collect in that file;
+- each test with more than one entry;
+- each entry that is not under a test file's heading.
+
+It fails if it reports anything, or if pytest cannot collect the tests.
+
+**Assumptions:**
+
+- Test files are identified by file name only, without the directory. The
+  check fails if two test files have the same name.
+- The check looks only at the headings. It does not check that an entry has
+  its Checks, How and Assumptions parts, or that the text is still correct
+  after a test changes.
+- A level-4 heading that is not a test name in backticks (for example a
+  description of shared test sequences) is not an entry and is ignored.
 
 ---
 
