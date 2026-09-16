@@ -14,5 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+      - name: Cache the uv downloads
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/uv-cache
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
       - name: scripts/check in the CI devShell
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
         run: nix develop .#ci --command scripts/check

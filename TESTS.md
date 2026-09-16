@@ -62,6 +62,8 @@ environment.
   change that is not in `uv.lock`.
 - The Python version is the one from the Nix devShell (3.12). No other version
   is tested.
+- In CI, uv can take the wheels from a cache that is keyed on `uv.lock`. The
+  versions are the same as in `uv.lock`.
 
 ### Lint
 
