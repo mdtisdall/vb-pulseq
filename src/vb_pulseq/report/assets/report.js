@@ -727,4 +727,11 @@
   }
 
   columnChart();
+
+  // A chart focused by a click or tap shows no focus outline (Safari draws one on a click).
+  // A chart focused with the keyboard keeps the outline.
+  for (const svg of document.querySelectorAll(".chart svg[tabindex]")) {
+    svg.addEventListener("pointerdown", () => svg.setAttribute("data-pointer-focus", ""));
+    svg.addEventListener("blur", () => svg.removeAttribute("data-pointer-focus"));
+  }
 })();

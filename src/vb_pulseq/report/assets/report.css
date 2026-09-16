@@ -53,7 +53,8 @@ button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid
 button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: auto; }
-.chart svg:focus-visible { outline: 2px solid var(--rf); outline-offset: 2px; }
+.chart svg:focus { outline: none; }
+.chart svg:focus-visible:not([data-pointer-focus]) { outline: 2px solid var(--rf); outline-offset: 2px; }
 .chart .lbl { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
 .chart .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart .grid { stroke: var(--grid); stroke-width: 1; }
