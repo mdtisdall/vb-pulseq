@@ -14,6 +14,10 @@ uv run ruff check .
 uv run ruff format --check .
 
 echo
+echo "# TESTS.md"
+uv run python scripts/check_tests_md.py
+
+echo
 echo "# pytest"
 if [ -d tests ]; then
   uv run pytest -q
