@@ -118,3 +118,24 @@ def test_slice_thickness_returns_a_float():
     value = seq_utils.slice_thickness(seq)
     assert value == pytest.approx(4e-3)
     assert type(value) is float
+
+
+def test_on_axis_changes_channel():
+    gx = pp.make_trapezoid(channel="x", area=1000, system=SYSTEM)
+    assert seq_utils.on_axis(gx, "y").channel == "y"
+
+
+def test_on_axis_keeps_every_other_field():
+    gx = pp.make_trapezoid(channel="x", area=1000, system=SYSTEM)
+    gy = seq_utils.on_axis(gx, "y")
+    for name in vars(gx):
+        if name == "channel":
+            continue
+        assert getattr(gy, name) == getattr(gx, name), name
+
+
+def test_on_axis_leaves_the_input_alone():
+    gx = pp.make_trapezoid(channel="x", area=1000, system=SYSTEM)
+    gy = seq_utils.on_axis(gx, "y")
+    assert gx.channel == "x"
+    assert gy is not gx

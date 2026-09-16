@@ -27,7 +27,7 @@ def test_spin_echo_lanes(lanes):
         assert not by_id[axis]["empty"]
         assert max(abs(v) for _, v in by_id[axis]["segments"][0]) <= 20.001  # mT/m
     (window,) = by_id["adc"]["windows"]
-    adc_ms = 1e3 / spin_echo.SpinEchoParams().bandwidth_per_pixel
+    adc_ms = 1e3 / spin_echo.SpinEchoParams().bandwidth_per_pixel_hz
     assert window[1] - window[0] == pytest.approx(adc_ms, abs=0.01)
     assert len(by_id["rf_phase"]["segments"]) == 2  # excitation and refocusing
     assert data["first_adc_window_ms"] > window[1]
@@ -605,7 +605,7 @@ def report_at_tr(request):
     TR 5 s, with the JSON data that the page's script reads."""
     params = spin_echo.VARIANTS["5mm_bw260"]
     if request.param == "shortest TR":
-        params = replace(params, tr=spin_echo.shortest_tr(params))
+        params = replace(params, tr_s=spin_echo.shortest_tr(params))
     page, errors = report.render_report(spin_echo.build_sequence(params), title=request.param)
     payload = re.search(
         r'<script type="application/json" id="seq-data">(.*?)</script>', page, re.DOTALL
@@ -623,7 +623,7 @@ def test_report_at_tr_passes_the_timing_check(report_at_tr):
 
 def test_report_at_tr_plots_the_whole_sequence(report_at_tr):
     p, data = report_at_tr.params, report_at_tr.data
-    tr_ms = 1e3 * p.tr
+    tr_ms = 1e3 * p.tr_s
     duration_ms = p.num_averages * tr_ms
     assert data["duration_ms"] == pytest.approx(duration_ms, abs=1e-3)
     by_id = {lane["id"]: lane for lane in data["lanes"]}
@@ -647,19 +647,19 @@ def test_report_at_tr_excitations_start_every_tr(report_at_tr):
         for b in report_at_tr.data["blocks"]
         if b["events"].startswith("RF (excitation)")
     ]
-    expected = [1e3 * k * p.tr for k in range(p.num_averages)]
+    expected = [1e3 * k * p.tr_s for k in range(p.num_averages)]
     assert starts == pytest.approx(expected, rel=0, abs=1e-3)
 
 
 def test_report_at_tr_zooms_to_the_whole_tr_with_the_pns_peak(report_at_tr):
     p, data = report_at_tr.params, report_at_tr.data["pns"]
-    tr_ms = 1e3 * p.tr
+    tr_ms = 1e3 * p.tr_s
     lo, hi = data["peak_tr_ms"]
     k = round(lo / tr_ms)
     assert 0 <= k < p.num_averages
     assert (lo, hi) == pytest.approx((k * tr_ms, (k + 1) * tr_ms), abs=1e-3)
     assert lo <= data["peak_time_ms"] <= hi
-    if p.tr == pytest.approx(5.0):
+    if p.tr_s == pytest.approx(5.0):
         assert k == 0  # identical TRs: the first of them
     for full, zoom in zip(data["lanes"], data["peak_tr_lanes"], strict=True):
         points = zoom["segments"][0]

@@ -2,6 +2,7 @@ import numpy as np
 import pypulseq as pp
 import pytest
 
+from vb_pulseq import seq_utils
 from vb_pulseq import spin_echo as se
 from vb_pulseq.column import column_cross_section
 
@@ -25,17 +26,17 @@ def cross(seq):
 
 def test_column_selects_excitation_z_and_refocusing_y(cross, params):
     assert cross.reason is None
-    assert cross.nominal_m == pytest.approx(params.slice_thickness)
+    assert cross.nominal_m == pytest.approx(params.column_width_m)
     assert cross.excitation.axis == "z"
     assert cross.excitation.use == "excitation"
     assert cross.refocusing.axis == "y"
     assert cross.refocusing.use == "refocusing"
-    assert cross.excitation.fwhm_m == pytest.approx(params.slice_thickness, rel=0.1)
-    assert cross.refocusing.fwhm_m == pytest.approx(params.slice_thickness, rel=0.1)
+    assert cross.excitation.fwhm_m == pytest.approx(params.column_width_m, rel=0.1)
+    assert cross.refocusing.fwhm_m == pytest.approx(params.column_width_m, rel=0.1)
 
 
 def test_half_width_is_twice_the_nominal_thickness(cross, params):
-    assert cross.half_width_m == pytest.approx(2 * params.slice_thickness)
+    assert cross.half_width_m == pytest.approx(2 * params.column_width_m)
 
 
 def test_signal_fraction_matches_direct_2d_sum(cross):
@@ -78,17 +79,6 @@ def _sinc(**kwargs):
     )
 
 
-def _trapezoid_on(g, channel):
-    return pp.make_trapezoid(
-        channel=channel,
-        system=SYSTEM,
-        amplitude=g.amplitude,
-        rise_time=g.rise_time,
-        flat_time=g.flat_time,
-        delay=g.delay,
-    )
-
-
 def test_only_excitation_pulse_gives_no_refocusing_reason():
     rf, gz, gzr = _sinc(use="excitation")
     seq = pp.Sequence(SYSTEM)
@@ -117,7 +107,7 @@ def test_excitation_and_refocusing_on_same_axis_gives_no_refocusing_reason():
 def test_no_slice_thickness_definition_gives_that_reason():
     rf_ex, gz_ex, gzr_ex = _sinc(use="excitation")
     rf_ref, gz_ref, _ = _sinc(use="refocusing")
-    gy_ref = _trapezoid_on(gz_ref, "y")
+    gy_ref = seq_utils.on_axis(gz_ref, "y")
     seq = pp.Sequence(SYSTEM)
     seq.add_block(rf_ex, gz_ex)
     seq.add_block(gzr_ex)

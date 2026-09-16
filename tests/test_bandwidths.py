@@ -17,11 +17,11 @@ def test_bandwidth_table_limits():
 
 def test_shortest_te_from_table_builds_and_one_step_shorter_does_not():
     te = bandwidths.bandwidth_table((260,))[0]["shortest_te"]["5mm"]
-    params = se.SpinEchoParams(bandwidth_per_pixel=260, te=te)
+    params = se.SpinEchoParams(bandwidth_per_pixel_hz=260, te_s=te)
     ok, report = se.build_sequence(params).check_timing()
     assert ok, report
     with pytest.raises(ValueError, match="too short"):
-        se.build_sequence(replace(params, te=te - 20e-6))
+        se.build_sequence(replace(params, te_s=te - 20e-6))
 
 
 def test_main_prints_table(capsys):

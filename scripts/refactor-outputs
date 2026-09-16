@@ -33,12 +33,15 @@ uv run vb-spin-echo "$out/seq" >/dev/null
 uv run vb-spin-echo-bandwidths >"$out/bandwidths.txt"
 uv run python - "$out/seq_shortest_tr/5mm_bw260.seq" <<'EOF'
 import sys
-from dataclasses import replace
+from dataclasses import fields, replace
 
 from vb_pulseq import spin_echo as se
 
 params = se.VARIANTS["5mm_bw260"]
-se.build_sequence(replace(params, tr=se.shortest_tr(params))).write(sys.argv[1])
+# The TR field is `tr` before the names phase and `tr_s` after it. This script runs
+# for a baseline worktree and for a task worktree, which can differ here.
+tr = "tr_s" if any(f.name == "tr_s" for f in fields(params)) else "tr"
+se.build_sequence(replace(params, **{tr: se.shortest_tr(params)})).write(sys.argv[1])
 EOF
 for name in vb-spin-echo-5mm-bw260 vb-spin-echo-3mm-bw100; do
   uv run seq-report "$name" "$out/report/$name.html" >/dev/null

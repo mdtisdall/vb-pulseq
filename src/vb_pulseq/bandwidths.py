@@ -35,13 +35,13 @@ def bandwidth_table(bandwidths=TABLE_BANDWIDTHS, system: pp.Opts | None = None) 
     """
     system = system or design_system()
     columns = {
-        width: column_events(SpinEchoParams(slice_thickness=thickness), system)
+        width: column_events(SpinEchoParams(column_width_m=thickness), system)
         for width, thickness in COLUMN_WIDTHS.items()
     }
     fat_shift_hz = FAT_SHIFT_PPM * 1e-6 * system.gamma * system.B0
     rows = []
     for requested in bandwidths:
-        params = SpinEchoParams(bandwidth_per_pixel=requested)
+        params = SpinEchoParams(bandwidth_per_pixel_hz=requested)
         try:
             readout = readout_events(params, system)
         except ValueError as err:
@@ -78,10 +78,10 @@ def main(argv: list[str] | None = None) -> None:
 
     params = SpinEchoParams()
     system = design_system()
-    te = params.te
+    te = params.te_s
     widths = list(COLUMN_WIDTHS)
     print(
-        f"FOV {params.fov_readout * 1e3:g} mm, {params.readout_matrix} pixels, "
+        f"FOV {params.fov_readout_m * 1e3:g} mm, {params.readout_matrix} pixels, "
         f"{params.readout_oversampling}x oversampling, TE {te * 1e3:g} ms, gradients up to "
         f"{system.max_grad / system.gamma * 1e3:g} mT/m and {system.max_slew / system.gamma:g} T/m/s"
     )
