@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const {fmt, niceTicks, valueAt, visiblePoints} = require(
+const {fmt, niceTicks, valueAt, visiblePoints, clampView, zoomView, panView, dragView} = require(
   path.join(__dirname, "..", "..", "src", "vb_pulseq", "report", "assets", "chart_math.js")
 );
 
@@ -174,4 +174,107 @@ test("test_visible_points_keeps_vertical_edges", () => {
     assert.ok(hasZero[b], `bin ${b} is missing a value-0 point`);
     assert.ok(hasOne[b], `bin ${b} is missing a value-1 point`);
   }
+});
+
+test("test_clamp_view_keeps_a_view_that_is_inside_the_extent", () => {
+  assert.deepEqual(clampView([10, 20], [0, 100], 5), [10, 20]);
+});
+
+test("test_clamp_view_moves_a_view_past_an_end_inside_without_a_change_in_width", () => {
+  // past the left end: shift right, width stays 20
+  assert.deepEqual(clampView([-10, 10], [0, 100], 5), [0, 20]);
+  // past the right end: shift left, width stays 20
+  assert.deepEqual(clampView([90, 110], [0, 100], 5), [80, 100]);
+});
+
+test("test_clamp_view_gives_the_extent_for_a_view_wider_than_the_extent", () => {
+  assert.deepEqual(clampView([-50, 200], [0, 100], 5), [0, 100]);
+});
+
+test("test_clamp_view_widens_a_view_narrower_than_min_span_about_its_centre", () => {
+  // centred in the extent: widen about the same centre, no further move.
+  assert.deepEqual(clampView([40, 42], [0, 100], 5), [38.5, 43.5]);
+  // near the left end: widening about the centre first goes past 0, so the
+  // widened view then also moves inside.
+  assert.deepEqual(clampView([0, 1], [0, 100], 5), [0, 5]);
+});
+
+test("test_clamp_view_gives_the_extent_when_min_span_is_wider_than_the_extent", () => {
+  assert.deepEqual(clampView([10, 20], [0, 100], 200), [0, 100]);
+});
+
+test("test_zoom_view_by_2_halves_the_width_about_the_anchor", () => {
+  assert.deepEqual(zoomView([0, 100], 2, 30, [-1000, 1000], 1), [5, 55]);
+});
+
+test("test_zoom_view_uses_the_view_centre_without_an_anchor_in_the_view", () => {
+  // no anchor
+  assert.deepEqual(zoomView([0, 100], 2, null, [-1000, 1000], 1), [25, 75]);
+  // anchor outside the view
+  assert.deepEqual(zoomView([0, 100], 2, 200, [-1000, 1000], 1), [25, 75]);
+});
+
+test("test_zoom_view_by_0_1_near_an_end_moves_the_view_inside_the_extent", () => {
+  // width 20 / 0.1 = 200 about anchor 10, giving [-90, 110], which is
+  // narrower than the extent (width 1000) but must move right to fit.
+  assert.deepEqual(zoomView([0, 20], 0.1, 10, [0, 1000], 1), [0, 200]);
+});
+
+test("test_zoom_view_by_10_stops_at_min_span", () => {
+  // width 20 / 10 = 2, which is narrower than minSpan 5, so the result is
+  // widened to minSpan about the same centre (50).
+  assert.deepEqual(zoomView([40, 60], 10, 50, [0, 1000], 5), [47.5, 52.5]);
+});
+
+test("test_zoom_view_by_0_1_from_a_wide_view_gives_the_extent", () => {
+  // width 200 / 0.1 = 2000, wider than the extent (width 1000).
+  assert.deepEqual(zoomView([400, 600], 0.1, null, [0, 1000], 1), [0, 1000]);
+});
+
+test("test_pan_view_moves_both_ends_by_delta", () => {
+  assert.deepEqual(panView([10, 20], 5, [0, 1000]), [15, 25]);
+});
+
+test("test_pan_view_stops_at_each_end_and_keeps_the_width", () => {
+  // past the left end
+  assert.deepEqual(panView([5, 15], -10, [0, 1000]), [0, 10]);
+  // past the right end
+  assert.deepEqual(panView([985, 995], 20, [0, 1000]), [990, 1000]);
+});
+
+test("test_drag_view_gives_the_same_view_in_both_directions", () => {
+  assert.deepEqual(dragView(20, 50, [0, 1000], 1), [20, 50]);
+  assert.deepEqual(dragView(50, 20, [0, 1000], 1), [20, 50]);
+});
+
+test("test_drag_view_is_null_for_a_zero_width_drag", () => {
+  assert.equal(dragView(30, 30, [0, 1000], 1), null);
+});
+
+test("test_drag_view_widens_a_narrow_drag_to_min_span", () => {
+  // drag width 2, widened about its centre (51) to minSpan 10.
+  assert.deepEqual(dragView(50, 52, [0, 1000], 10), [46, 56]);
+});
+
+test("test_view_functions_do_not_change_their_arguments", () => {
+  const view = [10, 20];
+  const extent = [0, 100];
+  const viewCopy = [...view];
+  const extentCopy = [...extent];
+
+  const r1 = clampView(view, extent, 5);
+  assert.deepEqual(view, viewCopy);
+  assert.deepEqual(extent, extentCopy);
+  assert.notEqual(r1, view);
+
+  zoomView(view, 2, 15, extent, 5);
+  assert.deepEqual(view, viewCopy);
+  assert.deepEqual(extent, extentCopy);
+
+  panView(view, 5, extent);
+  assert.deepEqual(view, viewCopy);
+  assert.deepEqual(extent, extentCopy);
+
+  dragView(30, 10, extent, 5);
+  assert.deepEqual(extent, extentCopy);
 });

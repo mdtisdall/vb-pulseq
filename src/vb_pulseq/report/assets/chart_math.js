@@ -103,6 +103,58 @@ const ChartMath = (() => {
     return result;
   }
 
-  return {fmt, niceTicks, valueAt, visiblePoints};
+  // Returns [lo, hi] moved and, if needed, widened so it fits inside
+  // `extent` at at least `minSpan` wide: a view at least as wide as the
+  // extent (or a minSpan at least as wide as the extent) becomes the whole
+  // extent; a view narrower than minSpan is widened about its own centre;
+  // the (possibly widened) view is then shifted, with no change in width,
+  // so it lies inside the extent.
+  function clampView(view, extent, minSpan) {
+    const [lo, hi] = view, [elo, ehi] = extent;
+    const w = hi - lo, W = ehi - elo;
+    if (w >= W || minSpan >= W) return [elo, ehi];
+    let newLo = lo, newHi = hi;
+    if (w < minSpan) {
+      const c = (lo + hi) / 2;
+      newLo = c - minSpan / 2;
+      newHi = c + minSpan / 2;
+    }
+    if (newLo < elo) { newHi += elo - newLo; newLo = elo; }
+    else if (newHi > ehi) { newLo -= newHi - ehi; newHi = ehi; }
+    return [newLo, newHi];
+  }
+
+  // Returns [lo, hi] zoomed by `factor` (2 halves the width, 0.1 makes it 10
+  // times wider) about `anchor` if it lies in the view, else about the
+  // view's own centre, then clamped into `extent` at at least `minSpan`
+  // wide.
+  function zoomView(view, factor, anchor, extent, minSpan) {
+    const [lo, hi] = view;
+    const c = (anchor !== null && anchor >= lo && anchor <= hi) ? anchor : (lo + hi) / 2;
+    const newW = (hi - lo) / factor;
+    return clampView([c - newW / 2, c + newW / 2], extent, minSpan);
+  }
+
+  // Returns [lo, hi] shifted by `delta` with no change in width, then moved
+  // inside `extent` (same rule as the last step of clampView); a view at
+  // least as wide as the extent becomes the whole extent.
+  function panView(view, delta, extent) {
+    const [lo, hi] = view, [elo, ehi] = extent;
+    const w = hi - lo, W = ehi - elo;
+    if (w >= W) return [elo, ehi];
+    let newLo = lo + delta, newHi = hi + delta;
+    if (newLo < elo) { newHi += elo - newLo; newLo = elo; }
+    else if (newHi > ehi) { newLo -= newHi - ehi; newHi = ehi; }
+    return [newLo, newHi];
+  }
+
+  // Returns the view [min(x0, x1), max(x0, x1)] clamped into `extent` at at
+  // least `minSpan` wide, or null when x0 and x1 are equal.
+  function dragView(x0, x1, extent, minSpan) {
+    if (x0 === x1) return null;
+    return clampView([Math.min(x0, x1), Math.max(x0, x1)], extent, minSpan);
+  }
+
+  return {fmt, niceTicks, valueAt, visiblePoints, clampView, zoomView, panView, dragView};
 })();
 if (typeof module !== "undefined") module.exports = ChartMath;

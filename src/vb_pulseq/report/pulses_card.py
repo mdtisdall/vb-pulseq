@@ -8,7 +8,7 @@ import pypulseq as pp
 
 from vb_pulseq import rf_profiles
 
-from .markup import _AXIS_COLOR, Lane, _blocks_cell, _fmt, _lanes_json
+from .markup import _AXIS_COLOR, Lane, _blocks_cell, _fmt, _lanes_json, _zoom_controls
 
 # Fixed lane display specs for RF pulse profiles: title, unit, domain, ticks, tick_labels.
 _PULSE_LANES = {
@@ -166,6 +166,7 @@ def _pulse_chart_html(index: int, item: dict) -> str:
     return (
         '<div class="pulse-block">'
         f"<h3>{html.escape(heading)}</h3>"
+        f"{_zoom_controls(f'pulse-diagram-{index}')}"
         f'<div class="chart" id="pulse-chart-{index}">'
         f'<svg id="pulse-diagram-{index}" tabindex="0" role="img" '
         f'aria-label="{html.escape(aria)}"></svg>'

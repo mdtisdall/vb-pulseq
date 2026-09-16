@@ -27,13 +27,15 @@ __RF_EXPOSURE__
 <button type="button" data-view="first-adc" aria-pressed="true">First ADC (0–__FIRST_ADC_MS__ ms)</button>
 <button type="button" data-view="full" aria-pressed="false">Full sequence (0–__FULL_MS__ ms)</button>__PEAK_TR_BUTTON__
 </div>
+<div class="controls" role="group" aria-label="Zoom" data-zoom-for="diagram"><button type="button" data-zoom="10" aria-label="Zoom in 10 times">×10</button><button type="button" data-zoom="2" aria-label="Zoom in 2 times">×2</button><button type="button" data-zoom="0.5" aria-label="Zoom out 2 times">×0.5</button><button type="button" data-zoom="0.1" aria-label="Zoom out 10 times">×0.1</button><button type="button" data-zoom="reset">Reset</button></div>
 <div class="chart" id="chart">
 <svg id="diagram" tabindex="0" role="img"
   aria-label="Sequence diagram: RF magnitude and phase, ADC, Gx, Gy and Gz against time"></svg>
 <div class="tip" id="tip" hidden></div>
 </div>
 <p class="muted">Hover the diagram, or focus it and use the arrow keys, to read values.
-RF phase is drawn where |B1| is above 1% of that pulse's peak.</p>
+RF phase is drawn where |B1| is above 1% of that pulse's peak.
+Drag across the chart to zoom to that range. Hold Shift and drag, or scroll sideways, to pan.</p>
 </section>
 
 <section class="card" id="gradient-spectrum">
@@ -57,7 +59,8 @@ echo. The phase is Mxy after the gradient area from the RF end to the end of the
 block, relative to its phase at the slice center (given as the center phase), so a
 rephaser that works leaves it flat at 0. It is drawn where |Mxy| is at least 10% of its
 maximum. The shaded band in each
-chart is the nominal thickness W, centered on 0.</p>
+chart is the nominal thickness W, centered on 0.
+Drag across the chart to zoom to that range. Hold Shift and drag, or scroll sideways, to pan.</p>
 __PULSE_CHARTS__
 </section>
 

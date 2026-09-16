@@ -2538,6 +2538,39 @@ PNS chart element.
 
 **Assumptions:** None.
 
+#### `test_zoom_controls_markup`
+
+**Checks:** `_zoom_controls` returns the zoom button group for a chart's SVG
+id, with the id HTML-escaped.
+
+**How:** The test calls `_zoom_controls("diagram")` and compares the result
+with the expected markup: a controls group labeled "Zoom", with
+`data-zoom-for="diagram"`, and five buttons in this order: ×10, ×2, ×0.5, ×0.1
+and Reset. It calls `_zoom_controls('a"b')` and checks that the result is the same
+markup with the id HTML-escaped in `data-zoom-for`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_report_has_zoom_controls_on_each_line_chart`
+
+**Checks:** The report has the zoom button group directly before each line
+chart's `<svg>` element (the sequence diagram, the gradient spectrum, the
+PNS chart and each RF pulse profile), the drag-to-zoom and shift-drag-to-pan
+sentence once in each of those charts' cards, and no zoom controls in the
+column cross-section card.
+
+**How:** The test writes the report. For the SVG id "diagram",
+"spectrum-diagram", "pns-diagram" and each "pulse-diagram-*" id that the
+page has, it checks that the markup from `_zoom_controls` for that id
+appears exactly once in the page, and that the `<div class="chart">`
+element with that `<svg>` comes right after it. It checks that the column
+cross-section card's text has no `data-zoom-for`. It checks that the
+sentence "Drag across the chart to zoom to that range. Hold Shift and drag,
+or scroll sideways, to pan." appears exactly once in each of the sequence
+diagram, gradient spectrum, PNS and RF pulse profiles cards.
+
+**Assumptions:** None beyond the file's assumptions.
+
 #### Whole-file reports (used by the last four tests)
 
 The report of the whole 5 mm, 260 Hz/pixel file (10 averages), made twice: at
@@ -2615,14 +2648,19 @@ PNS zoom buttons with the range, and a cell with the peak and its time.
 
 `chart_math.js` has the pure functions that the report page's charts use:
 `fmt` formats a number for display, `niceTicks` chooses the tick values for
-an axis, `valueAt` reads a lane's value at a given time, and `visiblePoints`
+an axis, `valueAt` reads a lane's value at a given time, `visiblePoints`
 picks the points of one line segment that the chart must actually draw for
-the current view. `seq-report` puts `chart_math.js` before `report.js` in
-the page's one script element, and `report.js` calls these functions to draw
-the charts. `render` calls `visiblePoints` once for each line segment, with
-the current view and a bucket count of 2 times the plot width in viewBox
-units (812), so a zoomed-out chart with many points does not draw more
-points than the chart can show.
+the current view, `clampView` moves and, if needed, widens a view so it fits
+inside a chart's extent, `zoomView` zooms a view by a factor about an
+anchor, `panView` shifts a view by a fixed amount, and `dragView` turns the
+two ends of a drag into a view. `seq-report` puts `chart_math.js` before
+`report.js` in the page's one script element, and `report.js` calls these
+functions to draw the charts, and calls `clampView`, `zoomView`, `panView`
+and `dragView` for the zoom and pan controls on a chart. `render` calls
+`visiblePoints` once for each line segment, with the current view and a
+bucket count of 2 times the plot width in viewBox units (812), so a
+zoomed-out chart with many points does not draw more points than the chart
+can show.
 
 The tests load `chart_math.js` directly, with Node's `require`. They use
 `node:test` and `node:assert/strict`. They do not load `report.js` or the
@@ -2636,9 +2674,11 @@ page, and they do not use a browser or a DOM.
   values are the results of the functions as they were in `report.js` before
   they moved to `chart_math.js`. The tests keep that behavior. They do not
   show that the behavior is correct for the charts.
-- `visiblePoints` is new: it was not in `report.js` before the move. Its
-  tests check properties from its specification, not expected values from an
-  earlier version of the function.
+- `visiblePoints`, `clampView`, `zoomView`, `panView` and `dragView` are new:
+  they were not in `report.js` before the move. Their tests check properties
+  from each function's specification, the comment above it in
+  `chart_math.js`, not expected values from an earlier version of the
+  function.
 
 #### `test_nice_ticks_step_is_1_2_or_5_times_power_of_ten`
 
@@ -2843,5 +2883,191 @@ edge and falling edge inside one bin. The test calls `visiblePoints` with
 the view from x = 0 to x = 10 times the number of blocks, and 50 buckets.
 For every bin, the result must contain at least one point with value 0 and
 at least one point with value 1 in that bin.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_clamp_view_keeps_a_view_that_is_inside_the_extent`
+
+**Checks:** `clampView` returns a view unchanged when it already fits inside
+the extent at or above the minimum span.
+
+**How:** The test calls `clampView([10, 20], [0, 100], 5)` and checks that
+the result is `[10, 20]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_clamp_view_moves_a_view_past_an_end_inside_without_a_change_in_width`
+
+**Checks:** `clampView` shifts a view that reaches past one end of the
+extent so it lies inside, without changing its width.
+
+**How:** The test calls `clampView([-10, 10], [0, 100], 5)`, a 20-wide view
+past the left end, and checks that the result is `[0, 20]`, the same width
+shifted right. It calls `clampView([90, 110], [0, 100], 5)`, a 20-wide view
+past the right end, and checks that the result is `[80, 100]`, the same
+width shifted left.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_clamp_view_gives_the_extent_for_a_view_wider_than_the_extent`
+
+**Checks:** `clampView` returns the whole extent when the view is wider than
+the extent.
+
+**How:** The test calls `clampView([-50, 200], [0, 100], 5)` and checks that
+the result is `[0, 100]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_clamp_view_widens_a_view_narrower_than_min_span_about_its_centre`
+
+**Checks:** `clampView` widens a view narrower than the minimum span, about
+the view's own centre, then moves the widened view inside the extent if it
+still reaches past an end.
+
+**How:** The test calls `clampView([40, 42], [0, 100], 5)`. Widening the
+2-wide view about its centre (41) to the minimum span 5 gives `[38.5, 43.5]`,
+which is already inside the extent, so that is the result. It calls
+`clampView([0, 1], [0, 100], 5)`. Widening the 1-wide view about its centre
+(0.5) to width 5 gives `[-2, 3]`, which reaches past the left end, so the
+result is that view shifted right, `[0, 5]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_clamp_view_gives_the_extent_when_min_span_is_wider_than_the_extent`
+
+**Checks:** `clampView` returns the whole extent when the minimum span
+itself is wider than the extent.
+
+**How:** The test calls `clampView([10, 20], [0, 100], 200)` and checks that
+the result is `[0, 100]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_zoom_view_by_2_halves_the_width_about_the_anchor`
+
+**Checks:** `zoomView` with factor 2 halves the view's width, centred on the
+anchor, when the anchor lies inside the view.
+
+**How:** The test calls `zoomView([0, 100], 2, 30, [-1000, 1000], 1)`. The
+100-wide view zoomed by factor 2 is 50 wide, centred on the anchor 30, which
+gives `[5, 55]`; this is inside the extent, so it is not moved further. The
+result must be `[5, 55]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_zoom_view_uses_the_view_centre_without_an_anchor_in_the_view`
+
+**Checks:** `zoomView` zooms about the view's own centre when there is no
+anchor, and when the anchor lies outside the view.
+
+**How:** The test calls `zoomView([0, 100], 2, null, [-1000, 1000], 1)` with
+no anchor, and checks that the result is `[25, 75]`, the halved width
+centred on the view's own centre, 50. It calls
+`zoomView([0, 100], 2, 200, [-1000, 1000], 1)` with the anchor 200, outside
+the view, and checks that the result is the same, `[25, 75]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_zoom_view_by_0_1_near_an_end_moves_the_view_inside_the_extent`
+
+**Checks:** A zoom out that would put the view past an end of the extent
+instead shifts the zoomed view inside, keeping its new, wider width.
+
+**How:** The test calls `zoomView([0, 20], 0.1, 10, [0, 1000], 1)`. The
+20-wide view zoomed by factor 0.1 is 200 wide, centred on the anchor 10,
+which gives `[-90, 110]`. That is narrower than the extent (width 1000) but
+reaches past the left end, so the result is shifted right, `[0, 200]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_zoom_view_by_10_stops_at_min_span`
+
+**Checks:** A zoom in that would make the view narrower than the minimum
+span instead widens it back to the minimum span, about the same centre.
+
+**How:** The test calls `zoomView([40, 60], 10, 50, [0, 1000], 5)`. The
+20-wide view zoomed by factor 10 is 2 wide, narrower than the minimum span
+5, so the result is widened to width 5 about the centre 50, `[47.5, 52.5]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_zoom_view_by_0_1_from_a_wide_view_gives_the_extent`
+
+**Checks:** A zoom out that would make the view wider than the extent
+instead gives the whole extent.
+
+**How:** The test calls `zoomView([400, 600], 0.1, null, [0, 1000], 1)`. The
+200-wide view zoomed by factor 0.1 is 2000 wide, wider than the extent
+(width 1000), so the result is the whole extent, `[0, 1000]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_pan_view_moves_both_ends_by_delta`
+
+**Checks:** `panView` shifts both ends of the view by the same amount,
+without changing its width.
+
+**How:** The test calls `panView([10, 20], 5, [0, 1000])` and checks that
+the result is `[15, 25]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_pan_view_stops_at_each_end_and_keeps_the_width`
+
+**Checks:** `panView` stops a pan at each end of the extent, keeping the
+view's width.
+
+**How:** The test calls `panView([5, 15], -10, [0, 1000])`, a pan past the
+left end, and checks that the result is `[0, 10]`, the same 10-wide view
+shifted right to the end. It calls `panView([985, 995], 20, [0, 1000])`, a
+pan past the right end, and checks that the result is `[990, 1000]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_drag_view_gives_the_same_view_in_both_directions`
+
+**Checks:** `dragView` gives the same view whichever end of the drag comes
+first.
+
+**How:** The test calls `dragView(20, 50, [0, 1000], 1)` and
+`dragView(50, 20, [0, 1000], 1)`, and checks that both give `[20, 50]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_drag_view_is_null_for_a_zero_width_drag`
+
+**Checks:** `dragView` gives null for a drag whose two ends are equal.
+
+**How:** The test calls `dragView(30, 30, [0, 1000], 1)` and checks that the
+result is null.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_drag_view_widens_a_narrow_drag_to_min_span`
+
+**Checks:** `dragView` widens a drag narrower than the minimum span, about
+the drag's own centre.
+
+**How:** The test calls `dragView(50, 52, [0, 1000], 10)`. The 2-wide drag
+is widened about its centre, 51, to the minimum span 10, which gives the
+result `[46, 56]`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_view_functions_do_not_change_their_arguments`
+
+**Checks:** `clampView`, `zoomView`, `panView` and `dragView` do not change
+the view or extent arrays passed to them, and `clampView` returns a new
+array rather than the view it was given.
+
+**How:** The test makes a view `[10, 20]` and an extent `[0, 100]`, and a
+copy of each. It calls `clampView(view, extent, 5)` and checks that `view`
+and `extent` still equal their copies, and that the result is not the same
+array as `view`. It calls `zoomView(view, 2, 15, extent, 5)` and checks that
+`view` and `extent` still equal their copies. It calls
+`panView(view, 5, extent)` and checks the same. It calls
+`dragView(30, 10, extent, 5)` and checks that `extent` still equals its
+copy.
 
 **Assumptions:** None beyond the file's assumptions.

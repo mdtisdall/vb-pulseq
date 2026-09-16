@@ -53,7 +53,11 @@ button[aria-pressed="true"] { background: var(--ink); color: var(--surface); bor
 .chart .grid { stroke: var(--grid); stroke-width: 1; }
 .chart .base { stroke: var(--axis); stroke-width: 1; }
 .chart .trace { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart .cross { stroke: var(--ink-2); stroke-width: 1; }
+.chart .cross { stroke: var(--ink-2); stroke-width: 1; pointer-events: none; }
+.chart .select { fill: var(--ink); fill-opacity: 0.08; stroke: var(--ink-2); stroke-width: 1;
+  pointer-events: none; }
+.chart svg[data-zoomable] { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.chart svg.panning { cursor: grabbing; }
 .tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-variant-numeric: tabular-nums;

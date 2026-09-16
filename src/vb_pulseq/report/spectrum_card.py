@@ -6,7 +6,7 @@ import pypulseq as pp
 
 from vb_pulseq import grad_spectrum
 
-from .markup import _AXIS_COLOR, Lane, _fmt, _lanes_json, _sig, _table
+from .markup import _AXIS_COLOR, Lane, _fmt, _lanes_json, _sig, _table, _zoom_controls
 
 _SPECTRUM_UNIT = "mT/m/√Hz"
 _SPECTRUM_DB_FLOOR = -80  # the lowest value drawn on the spectrum's dB scale
@@ -117,6 +117,8 @@ def _spectrum_html(spectrum: dict) -> str:
         "590 ± 50 Hz and 1140 ± 110 Hz. These are published values, not read from a scanner; "
         "check them against the gradient .asc file of the scanner you use. On the dB scale, "
         "each value is 20 log10 of its ratio to the largest RSS value, and values below "
-        f"{_fmt(_SPECTRUM_DB_FLOOR)} dB are drawn at {_fmt(_SPECTRUM_DB_FLOOR)} dB.</p>"
+        f"{_fmt(_SPECTRUM_DB_FLOOR)} dB are drawn at {_fmt(_SPECTRUM_DB_FLOOR)} dB. "
+        "Drag across the chart to zoom to that range. Hold Shift and drag, or scroll "
+        "sideways, to pan.</p>"
     )
-    return table + controls + chart + note
+    return table + controls + _zoom_controls("spectrum-diagram") + chart + note

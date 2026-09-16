@@ -56,3 +56,16 @@ def _blocks_cell(blocks: list[int]) -> str:
 
 def _sig(v: float) -> float:
     return float(f"{v:.4g}")
+
+
+def _zoom_controls(svg_id: str) -> str:
+    """The zoom button group placed directly before a line chart's `<div class="chart">`."""
+    svg_id = html.escape(svg_id)
+    return (
+        f'<div class="controls" role="group" aria-label="Zoom" data-zoom-for="{svg_id}">'
+        '<button type="button" data-zoom="10" aria-label="Zoom in 10 times">×10</button>'
+        '<button type="button" data-zoom="2" aria-label="Zoom in 2 times">×2</button>'
+        '<button type="button" data-zoom="0.5" aria-label="Zoom out 2 times">×0.5</button>'
+        '<button type="button" data-zoom="0.1" aria-label="Zoom out 10 times">×0.1</button>'
+        '<button type="button" data-zoom="reset">Reset</button></div>'
+    )
