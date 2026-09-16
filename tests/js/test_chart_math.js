@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const {fmt, niceTicks, valueAt} = require(
+const {fmt, niceTicks, valueAt, visiblePoints} = require(
   path.join(__dirname, "..", "..", "src", "vb_pulseq", "report", "assets", "chart_math.js")
 );
 
@@ -60,4 +60,118 @@ test("test_fmt_uses_em_dash_for_null_or_undefined", () => {
 
 test("test_fmt_returns_strings_unchanged", () => {
   assert.equal(fmt("abc"), "abc");
+});
+
+test("test_visible_points_keeps_the_largest_and_smallest_value_in_the_view", () => {
+  const n = 100000;
+  const spikeUpIndex = 40000;
+  const spikeDownIndex = 70000;
+  const points = [];
+  for (let i = 0; i < n; i++) {
+    let v = Math.sin(i / 500);
+    if (i === spikeUpIndex) v = 1000;
+    if (i === spikeDownIndex) v = -1000;
+    points.push([i, v]);
+  }
+  const result = visiblePoints(points, 0, n - 1, 100);
+  const values = result.map(([, v]) => v);
+  assert.ok(values.includes(1000), "spike up must be in the result");
+  assert.ok(values.includes(-1000), "spike down must be in the result");
+});
+
+test("test_visible_points_keeps_index_order", () => {
+  const n = 50000;
+  const points = [];
+  for (let i = 0; i < n; i++) {
+    points.push([i, Math.sin(i / 137) + Math.cos(i / 29)]);
+  }
+  const indexOf = new Map(points.map((p, i) => [p, i]));
+  const result = visiblePoints(points, 0, n - 1, 33);
+
+  let prevIndex = -1;
+  let prevX = -Infinity;
+  for (const p of result) {
+    const idx = indexOf.get(p);
+    assert.ok(idx !== undefined, "every returned point must be one of the input points");
+    assert.ok(idx > prevIndex, "returned points must be a subsequence in index order");
+    assert.ok(p[0] >= prevX, "x values must be non-decreasing");
+    prevIndex = idx;
+    prevX = p[0];
+  }
+});
+
+test("test_visible_points_returns_a_short_slice_unchanged", () => {
+  const points = [];
+  for (let i = 0; i < 10; i++) points.push([i, i]);
+  const buckets = 3; // 4 * buckets = 12, at least as large as the slice below
+  const lo = 2.5, hi = 6.5;
+  // i0 = 2 (largest index with x <= 2.5), i1 = 7 (smallest index with x >= 6.5)
+  const result = visiblePoints(points, lo, hi, buckets);
+  assert.deepEqual(result, points.slice(2, 8));
+});
+
+test("test_visible_points_is_empty_for_a_segment_outside_the_view", () => {
+  const points = [];
+  for (let i = 0; i < 10; i++) points.push([i, i]);
+
+  assert.deepEqual(visiblePoints(points, 20, 30, 10), []); // fully left of the view
+  assert.deepEqual(visiblePoints(points, -30, -20, 10), []); // fully right of the view
+  assert.deepEqual(visiblePoints([], 0, 1, 10), []); // empty input
+});
+
+test("test_visible_points_keeps_the_points_just_outside_the_view", () => {
+  const points = [];
+  for (let i = 0; i < 100; i++) points.push([i, i]);
+
+  // view [10.5, 20.5]: no point sits exactly on the edge, so the result must
+  // reach one point past each edge (x = 10 and x = 21) so the edge-to-point
+  // line still draws.
+  let result = visiblePoints(points, 10.5, 20.5, 10);
+  assert.equal(result[0][0], 10);
+  assert.equal(result[result.length - 1][0], 21);
+
+  // view ends exactly on points: x = 10 and x = 20 start and end the result.
+  result = visiblePoints(points, 10, 20, 10);
+  assert.equal(result[0][0], 10);
+  assert.equal(result[result.length - 1][0], 20);
+
+  // no point inside the view: both surrounding points come back.
+  const sparse = [[0, 0], [100, 1]];
+  result = visiblePoints(sparse, 40, 60, 10);
+  assert.deepEqual(result, sparse);
+});
+
+test("test_visible_points_has_at_most_4_buckets_plus_2_points", () => {
+  const n = 120000;
+  const points = [];
+  for (let i = 0; i < n; i++) points.push([i, Math.sin(i / 331)]);
+  const buckets = 1624;
+  const result = visiblePoints(points, 0, n - 1, buckets);
+  assert.ok(result.length <= 4 * buckets + 2, `got ${result.length} points`);
+});
+
+test("test_visible_points_keeps_vertical_edges", () => {
+  const buckets = 50;
+  const blocksPerBin = 500;
+  const numBlocks = buckets * blocksPerBin;
+  const points = [];
+  for (let j = 0; j < numBlocks; j++) {
+    const x0 = 10 * j;
+    // a square pulse: low, rising edge, high, falling edge, all inside one bin
+    points.push([x0, 0], [x0, 1], [x0 + 1, 1], [x0 + 1, 0]);
+  }
+  const lo = 0, hi = 10 * numBlocks;
+  const result = visiblePoints(points, lo, hi, buckets);
+
+  const hasZero = new Array(buckets).fill(false);
+  const hasOne = new Array(buckets).fill(false);
+  for (const [x, v] of result) {
+    const b = Math.min(buckets - 1, Math.max(0, Math.floor((x - lo) / (hi - lo) * buckets)));
+    if (v === 0) hasZero[b] = true;
+    if (v === 1) hasOne[b] = true;
+  }
+  for (let b = 0; b < buckets; b++) {
+    assert.ok(hasZero[b], `bin ${b} is missing a value-0 point`);
+    assert.ok(hasOne[b], `bin ${b} is missing a value-1 point`);
+  }
 });

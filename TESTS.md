@@ -2613,9 +2613,14 @@ PNS zoom buttons with the range, and a cell with the peak and its time.
 
 `chart_math.js` has the pure functions that the report page's charts use:
 `fmt` formats a number for display, `niceTicks` chooses the tick values for
-an axis, and `valueAt` reads a lane's value at a given time. `seq-report`
-puts `chart_math.js` before `report.js` in the page's one script element, and
-`report.js` calls these functions to draw the charts.
+an axis, `valueAt` reads a lane's value at a given time, and `visiblePoints`
+picks the points of one line segment that the chart must actually draw for
+the current view. `seq-report` puts `chart_math.js` before `report.js` in
+the page's one script element, and `report.js` calls these functions to draw
+the charts. `render` calls `visiblePoints` once for each line segment, with
+the current view and a bucket count of 2 times the plot width in viewBox
+units (812), so a zoomed-out chart with many points does not draw more
+points than the chart can show.
 
 The tests load `chart_math.js` directly, with Node's `require`. They use
 `node:test` and `node:assert/strict`. They do not load `report.js` or the
@@ -2625,9 +2630,13 @@ page, and they do not use a browser or a DOM.
 
 - The functions take only plain values as arguments and return only plain
   values. Nothing in a test depends on the page or the DOM.
-- The expected values are the results of the functions as they were in
-  `report.js` before they moved to `chart_math.js`. The tests keep that
-  behavior. They do not show that the behavior is correct for the charts.
+- For the first 10 tests, of `fmt`, `niceTicks` and `valueAt`, the expected
+  values are the results of the functions as they were in `report.js` before
+  they moved to `chart_math.js`. The tests keep that behavior. They do not
+  show that the behavior is correct for the charts.
+- `visiblePoints` is new: it was not in `report.js` before the move. Its
+  tests check properties from its specification, not expected values from an
+  earlier version of the function.
 
 #### `test_nice_ticks_step_is_1_2_or_5_times_power_of_ten`
 
@@ -2731,5 +2740,106 @@ each result is the em dash character "—" (U+2014).
 **Checks:** `fmt` returns a string value unchanged.
 
 **How:** The test calls `fmt("abc")` and checks that the result is "abc".
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_keeps_the_largest_and_smallest_value_in_the_view`
+
+**Checks:** `visiblePoints` keeps a single spike up and a single spike down
+that lie inside the view, even after decimation.
+
+**How:** The test builds 100000 points, indexed 0 to 99999, with x equal to
+the index. Each point's value is sin(index / 500), except point 40000, whose
+value is 1000, and point 70000, whose value is -1000. The test calls
+`visiblePoints(points, 0, 99999, 100)`, so the view covers every point. The
+result must contain the value 1000 and the value -1000.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_keeps_index_order`
+
+**Checks:** `visiblePoints` returns a subsequence of the input points, in
+the same order as the input, with non-decreasing x values.
+
+**How:** The test builds 50000 points, indexed 0 to 49999, with x equal to
+the index and value sin(index / 137) + cos(index / 29). It calls
+`visiblePoints(points, 0, 49999, 33)`. For each point in the result, the
+test looks up the point's index in the input array by identity, and checks
+that this index is larger than the previous result point's index, and that
+the point's x value is not smaller than the previous result point's x
+value.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_returns_a_short_slice_unchanged`
+
+**Checks:** When the number of points between the view edges is small
+enough, `visiblePoints` returns them unchanged, with no decimation.
+
+**How:** The test builds 10 points, with x and value both equal to the
+index, 0 to 9. It calls `visiblePoints(points, 2.5, 6.5, 3)`. With 3
+buckets, a range of up to 4 times 3, or 12, points comes back unchanged. The
+largest index with x at or below 2.5 is 2, and the smallest index with x at
+or above 6.5 is 7, so the range from index 2 to index 7 has 6 points, at or
+below that limit. The result must equal the input points from index 2 to
+index 7.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_is_empty_for_a_segment_outside_the_view`
+
+**Checks:** `visiblePoints` returns an empty array when no point of the
+segment lies inside the view, and for an empty segment.
+
+**How:** The test builds 10 points, with x and value both equal to the
+index, 0 to 9. It makes three calls, each with 10 buckets. In
+`visiblePoints(points, 20, 30, 10)`, the view is to the right of every point.
+In `visiblePoints(points, -30, -20, 10)`, the view is to the left of every
+point. `visiblePoints([], 0, 1, 10)` has no points. Each call must return an
+empty array.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_keeps_the_points_just_outside_the_view`
+
+**Checks:** `visiblePoints` keeps one point just outside each edge of the
+view, so the line from the edge to the first visible point still draws.
+
+**How:** The test builds 100 points, with x and value both equal to the
+index, 0 to 99, and calls `visiblePoints` three times, each with 10 buckets.
+For the view 10.5 to 20.5, no point sits exactly on an edge, and the result
+must start at x = 10 and end at x = 21, one point past each edge. For the
+view 10 to 20, both edges sit exactly on a point, and the result must start
+at x = 10 and end at x = 20. For the two-point segment [[0, 0], [100, 1]]
+with the view 40 to 60, no point lies inside the view, and the result must
+equal the two input points unchanged.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_has_at_most_4_buckets_plus_2_points`
+
+**Checks:** `visiblePoints` never returns more than 4 times the bucket
+count, plus 2, points.
+
+**How:** The test builds 120000 points, with x equal to the index, 0 to
+119999, and value sin(index / 331). It calls
+`visiblePoints(points, 0, 119999, 1624)`. The length of the result must be
+at most 4 times 1624, plus 2.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_visible_points_keeps_vertical_edges`
+
+**Checks:** `visiblePoints` keeps both the low value and the high value of
+the square pulses in each bin.
+
+**How:** The test builds 50 buckets, with 500 square pulses ("blocks") in
+each bucket, 25000 blocks in all. Each block is 4 points, 10 x units apart
+from the next block: value 0, then value 1 at the same x, then value 1 one x
+unit later, then value 0 at that same later x. This puts the block's rising
+edge and falling edge inside one bin. The test calls `visiblePoints` with
+the view from x = 0 to x = 10 times the number of blocks, and 50 buckets.
+For every bin, the result must contain at least one point with value 0 and
+at least one point with value 1 in that bin.
 
 **Assumptions:** None beyond the file's assumptions.
