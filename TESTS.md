@@ -64,15 +64,34 @@ environment.
 
 ### Lint
 
-**Checks:** The Python code has no errors that ruff's default rules find.
+**Checks:** The Python code has no findings from the rules that ruff turns on
+by default.
 
-**How:** ruff checks every Python file in the repository.
+**How:** ruff checks every Python file in the repository. The project sets
+only the line length (100), so ruff uses its default rule set. With ruff
+0.16.7, the version in `uv.lock`, that is 413 rules from these groups:
+
+- Pyflakes: for example undefined names and unused imports and variables;
+- a few pycodestyle rules, such as a bare `except`;
+- import sorting (isort);
+- Pylint, flake8-bugbear and Ruff's own rules: likely bugs, for example a
+  `subprocess.run` call without an explicit `check` argument;
+- pyupgrade, flake8-simplify, refurb, flake8-comprehensions and flake8-pie:
+  code that has a simpler or more modern form;
+- rules from other flake8 plugins, such as flake8-pytest-style,
+  flake8-datetimez and flake8-pyi.
 
 **Assumptions:**
 
-- The project does not select rules, so only ruff's default rule set applies:
-  syntax errors, undefined names, unused imports and variables, and a small
-  set of pycodestyle errors. Style and complexity rules are off.
+- The rule set is ruff's default, not a choice that the project makes. The
+  project does not pin ruff in `pyproject.toml`, so an update of ruff in
+  `uv.lock` can add or remove rules.
+- Some common rules are not in the default set, so ruff does not report them:
+  line length (E501), function complexity (C901), `print` calls (T201),
+  `assert` statements (S101), too many arguments (PLR0913) and magic numbers
+  (PLR2004). The format check wraps most long lines of code, but it does not
+  split long strings or comments, so a line can still be longer than 100.
+- ruff does not check types. No type checker runs in CI.
 
 ### Format
 
