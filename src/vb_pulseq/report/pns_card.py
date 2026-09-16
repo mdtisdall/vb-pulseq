@@ -11,8 +11,8 @@ from vb_pulseq import pns
 
 from .markup import _AXIS_COLOR, Lane, _lanes_json, _points, _table
 
-_PNS_MAX_POINTS = 4000  # the most points drawn in each PNS lane
-_PNS_ZERO_PERCENT = 0.01  # the TR zoom leaves out the inside of runs at or below this
+_PNS_MAX_POINTS = 100_000  # the most points drawn in each PNS lane
+_PNS_ZERO_PERCENT = 0.01  # each lane leaves out the inside of runs at or below this
 
 
 def _max_envelope(
@@ -82,10 +82,9 @@ def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
         "axis_peaks_percent": {axis: round(100 * v, 2) for axis, v in p.axis_peaks.items()},
         "end_ms": round(float(p.t_s[-1]) * 1e3, 4) if p.t_s.size else None,
         "lanes": [],
-        # The TR that holds the peak, in ms, and the lanes over only that TR; None and []
-        # without a TR definition or with only one TR.
+        # The TR that holds the peak, in ms, for the page's zoomed view; None without a TR
+        # definition or with only one TR.
         "peak_tr_ms": None,
-        "peak_tr_lanes": [],
     }
     if p.reason is not None:
         return out
@@ -93,20 +92,14 @@ def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
     window = _peak_tr_window(seq, p.peak_time_s)
     if window is not None:
         out["peak_tr_ms"] = [round(w * 1e3, 4) for w in window]
-        inside = (p.t_s >= window[0]) & (p.t_s <= window[1])
     top = 1.1 * max(100.0, 100 * p.peak)
     series = [("pns", "All axes", "ink-2", p.norm)]
     series += [(f"g{a}", f"G{a}", _AXIS_COLOR[a], p.axes[a]) for a in "xyz"]
     for lane_id, title, color, values in series:
-        t, v = _max_envelope(p.t_s, 100 * values, _PNS_MAX_POINTS)
+        t, v = _active_samples(p.t_s, 100 * values, _PNS_ZERO_PERCENT)
+        t, v = _max_envelope(t, v, _PNS_MAX_POINTS)
         out["lanes"].append(_pns_lane(lane_id, title, color, top, t, v))
-        if window is not None:
-            # A long TR is mostly zero PNS: leave out those samples to keep more detail.
-            t, v = _active_samples(p.t_s[inside], 100 * values[inside], _PNS_ZERO_PERCENT)
-            t, v = _max_envelope(t, v, _PNS_MAX_POINTS)
-            out["peak_tr_lanes"].append(_pns_lane(lane_id, title, color, top, t, v))
     out["lanes"] = _lanes_json(out["lanes"])
-    out["peak_tr_lanes"] = _lanes_json(out["peak_tr_lanes"])
     return out
 
 
@@ -162,9 +155,7 @@ def _pns_html(p: dict) -> str:
         )
         zoom_note = (
             "TR with the highest PNS shows the TR that holds the peak, counted from the "
-            "sequence start in steps of the TR definition. Its lanes leave out the inside of "
-            f"each run of samples at or below {_PNS_ZERO_PERCENT:g} %, so they keep more "
-            "detail. "
+            "sequence start in steps of the TR definition. "
         )
     chart = (
         '<div class="chart" id="pns-chart">'
@@ -177,8 +168,9 @@ def _pns_html(p: dict) -> str:
         "Witzel. Each axis is its predicted stimulation as a percent of that axis's "
         "stimulation limit. All axes is the root-sum-of-squares of the three, and the check "
         "passes below 100 %. The gradients are sampled at the gradient raster time up to the "
-        "last gradient point. When there are more than "
-        f"{_PNS_MAX_POINTS} samples, each lane draws the maximum of each run of samples. "
+        "last gradient point. Each lane leaves out the inside of each run of samples at or "
+        f"below {_PNS_ZERO_PERCENT:g} %. When a lane still has more than {_PNS_MAX_POINTS} "
+        "samples, it draws the maximum of each run. "
         f"{zoom_note}The model can be inaccurate, and the scanner's own stimulation monitor "
         "decides: record the PNS level that the scanner reports.</p>"
     )

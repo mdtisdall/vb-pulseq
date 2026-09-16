@@ -268,7 +268,6 @@
           b.setAttribute("aria-pressed", String(b === button));
         }
         const peakTr = button.dataset.pnsView === "peak-tr";
-        pnsChart.setLanes(peakTr ? DATA.pns.peak_tr_lanes : DATA.pns.lanes);
         pnsChart.setView(peakTr ? DATA.pns.peak_tr_ms : [0, DATA.pns.end_ms]);
       });
     }
