@@ -1246,7 +1246,8 @@ the last excitation pulse before the ADC. Each refocusing pulse between that
 excitation and the ADC inverts the moment accumulated before its center.
 
 Most tests use a readout with 64 samples, a 20 µs dwell, and sample 32 at the
-center of the flat top, with the design limits.
+center of the flat top, with the design limits. The synthetic sequences are in
+`tests/tools/synthetic.py`, which the report tests also use.
 
 **Assumptions for the whole file:**
 
@@ -1369,6 +1370,26 @@ shift.
 
 - The refocusing pulse inverts the prephaser moment, so a smaller prephaser
   makes the echo earlier.
+
+#### `test_prephaser_position_sets_the_readout_moment_of_each_pathway`
+
+**Checks:** The readout prephaser before the refocusing pulse, or after it with
+the opposite sign, puts the echo on sample 32. Only the prephaser after the
+refocusing pulse also puts the other two pathways at 0 on x at sample 32.
+
+**How:** The test makes the spin echo of `test_balanced_spin_echo` two times:
+with the prephaser before the refocusing pulse, and with the prephaser after
+the second crusher, with the opposite sign. B is the readout area from the
+readout start to sample 32. For each sequence, the echo x moment must cross
+zero at sample 32. At sample 32, the x moments must be:
+
+- Prephaser before: echo 0, "not refocused" 2B, "refocusing FID 1" B.
+- Prephaser after: 0 for all three pathways.
+
+**Assumptions:**
+
+- The refocusing pulse inverts the prephaser moment only when the prephaser is
+  before it.
 
 #### `test_echo_pathway_matches_calculate_kspace`
 
