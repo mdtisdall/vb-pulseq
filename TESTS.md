@@ -2017,6 +2017,10 @@ Most tests use the default vb-spin-echo (5 mm, 260 Hz/pixel) with one TR, so
 that the PNS prediction is fast. The tests at the end of this section use the
 whole file (10 averages).
 
+The pathway data tests use the synthetic sequences from
+`tests/tools/synthetic.py` (section 3.4), so a change to `spin_echo.py` does
+not change them.
+
 **Assumptions for the whole file:**
 
 - The tests read the HTML as text and search for exact strings, or cut the
@@ -2275,6 +2279,93 @@ SliceThickness definition. The column data must have that reason, and the
 report must have the note with that reason.
 
 **Assumptions:** None.
+
+#### `test_pathway_data_follows_the_prephaser_position`
+
+**Checks:** With a SliceThickness definition, the pathway data for a spin
+echo has the readout axis, the echo sample, Δk, the units, the pathway
+order, and the pathway moments at the echo sample, whether the readout
+prephaser is before or after the refocusing pulse.
+
+**How:** The test builds the spin echo with the prephaser before the
+refocusing pulse and with it after, and sets SliceThickness to the
+synthetic width. For both, it checks that the reason is `None`, the readout
+axis is x, the echo is found, the echo sample is at sample 32, and Δk is
+the readout amplitude times the dwell time. The units must be Δk on x and
+cycles/W on y and z, and the pathways must be "echo", "not refocused" and
+"refocusing FID 1", in that order. At the echo sample, the echo's x moment
+must be 0, and the "refocusing FID 1" and "not refocused" x moments must
+match values calculated from `readout()` (0 for both, with the prephaser
+after). "not refocused" must have 6 cycles on y. The echo's smallest
+|x moment| must be at sample 32. There must be one lane for each pathway,
+each with 64 points in its first segment and 0 among its ticks.
+
+**Assumptions:**
+
+- The expected "refocusing FID 1" and "not refocused" x moments are
+  calculated from the prephaser balance that `readout()` returns, not
+  copied from a report or from another test.
+- The y moment of "not refocused" is constant across the readout, so
+  checking it at the echo sample is the same as checking it at the ADC
+  start.
+
+#### `test_pathway_data_without_refocusing`
+
+**Checks:** For a gradient echo (no refocusing pulse), the pathway data has
+only the echo pathway, one lane, no inversion blocks for the echo, and the
+excitation block as its start block.
+
+**How:** The test builds the gradient echo of `test_gradient_echo` in
+`test_moments.py`: a block excitation, an x prephaser with the negative of
+the readout area, and the readout. It checks that the pathway names are
+`["echo"]`, that there is one lane, that the echo has no inversion blocks,
+and that its start block is block 1.
+
+**Assumptions:** None.
+
+#### `test_pathway_data_without_slice_thickness_definition`
+
+**Checks:** Without a SliceThickness definition, the pathway data has no
+width, uses 1/m for y and z, and gives "not refocused" its crusher moment
+in 1/m.
+
+**How:** The test builds the default spin echo with no definitions. It
+checks that `width_mm` is `None`, that the units are Δk on x and 1/m on y
+and z, and that "not refocused" has 6 / WIDTH on y, within a relative
+tolerance.
+
+**Assumptions:** None.
+
+#### `test_pathway_data_reasons`
+
+**Checks:** Each of the three reasons that pathway data can give is used
+for the sequence it describes, and such a sequence has no pathways, no
+lanes, and no ADCs counted as differing.
+
+**How:** The test is parametrized over three sequences: an empty sequence,
+a sequence with an ADC before the excitation, and a sequence with an
+excitation and then an ADC with no gradient. For each, it checks that the
+reason is "no ADC", "no excitation pulse before an ADC" or "no readout
+gradient during the ADC", that `pathways` and `lanes` are empty, and that
+`num_differ` is 0.
+
+**Assumptions:** None.
+
+#### `test_pathway_data_counts_adcs_that_differ`
+
+**Checks:** A second spin echo with a smaller prephaser counts as an ADC that
+differs from the first. A second spin echo that is the same does not.
+
+**How:** The test builds one sequence from the blocks of two spin echoes,
+one with the default prephaser and one at 90 % of it, by adding each block
+of the second sequence to the first. It checks that `num_adcs` is 2 and
+`num_differ` is 1. It repeats this with two identical spin echoes and
+checks that `num_differ` is 0.
+
+**Assumptions:**
+
+- Adding each block of one sequence to another reproduces the same block
+  events, so the copied ADC is the same as the original.
 
 #### `test_spectrum_data_for_spin_echo`
 
