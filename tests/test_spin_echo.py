@@ -27,10 +27,10 @@ def test_variants_cover_column_widths_and_bandwidths():
     assert set(se.VARIANTS) == expected
     for name, p in se.VARIANTS.items():
         assert se.variant_name(p) == name
-        assert p.te == pytest.approx(20e-3)
-        assert p.tr == pytest.approx(5.0)
+        assert p.te_s == pytest.approx(20e-3)
+        assert p.tr_s == pytest.approx(5.0)
         assert p.num_averages == 10
-        assert (p.fov_readout, p.readout_matrix, p.readout_oversampling) == (0.128, 256, 2)
+        assert (p.fov_readout_m, p.readout_matrix, p.readout_oversampling) == (0.128, 256, 2)
 
 
 def test_timing_check_passes(seq):
@@ -60,7 +60,7 @@ def test_gradients_are_within_design_limits(seq):
 
 
 def test_tr(seq, params):
-    assert seq.duration()[0] == pytest.approx(params.num_averages * params.tr)
+    assert seq.duration()[0] == pytest.approx(params.num_averages * params.tr_s)
 
 
 def _excitation_starts(seq) -> list[float]:
@@ -75,21 +75,21 @@ def _excitation_starts(seq) -> list[float]:
 
 
 def _every_tr(params) -> list[float]:
-    return [k * params.tr for k in range(params.num_averages)]
+    return [k * params.tr_s for k in range(params.num_averages)]
 
 
 def test_excitations_start_every_tr_in_the_written_file(seq_from_file, params):
     # The block durations in the file are in raster units, so rounding could move later TRs.
     assert _excitation_starts(seq_from_file) == pytest.approx(_every_tr(params), rel=0, abs=1e-9)
     assert seq_from_file.duration()[0] == pytest.approx(
-        params.num_averages * params.tr, rel=0, abs=1e-9
+        params.num_averages * params.tr_s, rel=0, abs=1e-9
     )
 
 
 @pytest.fixture(scope="module")
 def shortest_tr_file(params, tmp_path_factory):
     """The version at its shortest TR, written to a .seq file and read back."""
-    shortest = replace(params, tr=se.shortest_tr(params))
+    shortest = replace(params, tr_s=se.shortest_tr(params))
     path = tmp_path_factory.mktemp("seq") / f"{se.variant_name(params)}_shortest_tr.seq"
     se.build_sequence(shortest).write(str(path))
     read = pp.Sequence(se.design_system())
@@ -99,19 +99,21 @@ def shortest_tr_file(params, tmp_path_factory):
 
 def test_shortest_tr_ends_each_tr_with_the_readout(shortest_tr_file):
     shortest, seq = shortest_tr_file
-    assert 20e-3 < shortest.tr < 30e-3
+    assert 20e-3 < shortest.tr_s < 30e-3
     ok, report = seq.check_timing()
     assert ok, report
     assert _blocks(seq)[-1].adc is not None  # no delay after the last readout
     assert _excitation_starts(seq) == pytest.approx(_every_tr(shortest), rel=0, abs=1e-9)
-    assert seq.duration()[0] == pytest.approx(shortest.num_averages * shortest.tr, rel=0, abs=1e-9)
-    assert float(np.atleast_1d(seq.definitions["TR"])[0]) == pytest.approx(shortest.tr)
+    assert seq.duration()[0] == pytest.approx(
+        shortest.num_averages * shortest.tr_s, rel=0, abs=1e-9
+    )
+    assert float(np.atleast_1d(seq.definitions["TR"])[0]) == pytest.approx(shortest.tr_s)
 
 
 def test_tr_shorter_than_the_shortest_is_rejected(params):
     tr = se.shortest_tr(params) - se.design_system().block_duration_raster
     with pytest.raises(ValueError, match="shorter than one repetition"):
-        se.build_sequence(replace(params, tr=tr))
+        se.build_sequence(replace(params, tr_s=tr))
 
 
 def _num_samples(params):
@@ -124,20 +126,22 @@ def test_spin_echo_is_on_sample_n_over_2_at_te(seq, params):
     assert se.echo_sample(_num_samples(params)) == 256
     for ex, ref, adc in zip(t_ex, t_ref, t_adc):
         echo = adc[se.echo_sample(_num_samples(params))]
-        assert ref - ex == pytest.approx(params.te / 2, abs=1e-6)
+        assert ref - ex == pytest.approx(params.te_s / 2, abs=1e-6)
         # The ADC delay is stored in whole µs, so the sample can be up to 0.5 µs
         # from the RF spin echo.
-        assert echo - ref == pytest.approx(params.te / 2, abs=0.5e-6 + 1e-9)
+        assert echo - ref == pytest.approx(params.te_s / 2, abs=0.5e-6 + 1e-9)
 
 
 def test_readout_encodes_fov_at_resolution_with_oversampling(seq, params):
     k_adc = np.asarray(seq.calculate_kspace()[0])
     kx = k_adc[0].reshape(params.num_averages, _num_samples(params))
-    dk = 1 / (params.readout_oversampling * params.fov_readout)  # 1/m, ADC FOV 256 mm
+    dk = 1 / (params.readout_oversampling * params.fov_readout_m)  # 1/m, ADC FOV 256 mm
     center = se.echo_sample(_num_samples(params))
     for line in kx:
         assert np.diff(line) == pytest.approx(dk)
-        assert line[-1] - line[0] + dk == pytest.approx(params.readout_matrix / params.fov_readout)
+        assert line[-1] - line[0] + dk == pytest.approx(
+            params.readout_matrix / params.fov_readout_m
+        )
         assert abs(line[center]) < 1e-3 * dk  # k = 0 on sample N/2
     assert np.abs(k_adc[1:]).max() < 1e-6  # no phase encoding; column refocused
 
@@ -154,7 +158,7 @@ def test_bandwidth_per_pixel(seq, params):
     adc = _readout_block(seq).adc
     assert adc.num_samples == _num_samples(params)
     bandwidth = 1 / (adc.num_samples * adc.dwell)
-    assert bandwidth == pytest.approx(params.bandwidth_per_pixel, rel=0.01)
+    assert bandwidth == pytest.approx(params.bandwidth_per_pixel_hz, rel=0.01)
     assert seq.definitions["BandwidthPerPixel"] == pytest.approx(bandwidth)
     assert seq.definitions["ReadoutOversamplingFactor"] == pytest.approx(2)
 
@@ -185,22 +189,22 @@ def _rf_blocks(seq):
 
 
 def test_pulses_select_orthogonal_axes_with_equal_thickness(seq, params):
-    bandwidth = params.time_bw_product / params.rf_duration
+    bandwidth = params.time_bw_product / params.rf_duration_s
     ex, ref = _rf_blocks(seq)[:2]
     assert (ex.rf.use, ref.rf.use) == ("excitation", "refocusing")
     assert ex.gx is None and ex.gy is None and ex.gz is not None
     assert ref.gx is None and ref.gz is None and ref.gy is not None
     # The logical axes stay orthogonal under any UI rotation.
-    assert bandwidth / abs(ex.gz.amplitude) == pytest.approx(params.slice_thickness)
-    assert bandwidth / abs(ref.gy.amplitude) == pytest.approx(params.slice_thickness)
+    assert bandwidth / abs(ex.gz.amplitude) == pytest.approx(params.column_width_m)
+    assert bandwidth / abs(ref.gy.amplitude) == pytest.approx(params.column_width_m)
 
 
 def test_column_cross_section_is_roughly_square(seq, params):
     cross = column_cross_section(seq)
     assert cross.excitation.axis == "z"
     assert cross.refocusing.axis == "y"
-    assert cross.excitation.fwhm_m == pytest.approx(params.slice_thickness, rel=0.1)
-    assert cross.refocusing.fwhm_m == pytest.approx(params.slice_thickness, rel=0.1)
+    assert cross.excitation.fwhm_m == pytest.approx(params.column_width_m, rel=0.1)
+    assert cross.refocusing.fwhm_m == pytest.approx(params.column_width_m, rel=0.1)
 
 
 def test_slice_rephaser_leaves_little_residual_phase(seq, params):
@@ -208,7 +212,7 @@ def test_slice_rephaser_leaves_little_residual_phase(seq, params):
     # sequence, after the select gradient that follows the RF and the slice
     # rephaser. A sigpy "ex" pulse without cancel_alpha_phs has a minimum-phase
     # alpha, which leaves about 0.7 rad across the slice.
-    x = np.linspace(-2, 2, 401) * params.slice_thickness
+    x = np.linspace(-2, 2, 401) * params.column_width_m
     ex_id, ex_bt = next(
         (bt.block_id, bt.block)
         for bt in seq_utils.iter_blocks(seq)
@@ -217,7 +221,7 @@ def test_slice_rephaser_leaves_little_residual_phase(seq, params):
     a, b = cayley_klein(ex_bt.rf.signal, ex_bt.rf.t[1] - ex_bt.rf.t[0], ex_bt.gz.amplitude, x)
     mxy, _ = magnetization(a, b)
     rephased = precess(mxy, rephaser_area(seq, ex_id, "z"), x)
-    residual = phase_peak_to_peak(x, rephased, params.slice_thickness)
+    residual = phase_peak_to_peak(x, rephased, params.column_width_m)
     assert residual < 0.2, f"{residual:.3f} rad"
 
 
@@ -227,7 +231,7 @@ def test_crushers_are_on_the_refocusing_axis(seq, params):
     before, after = blocks[pos - 1], blocks[pos + 1]
     for crusher in (before, after):
         assert crusher.gx is None and crusher.gz is None and crusher.gy is not None
-        assert crusher.gy.area == pytest.approx(3 / params.slice_thickness)  # 3 cycles
+        assert crusher.gy.area == pytest.approx(3 / params.column_width_m)  # 3 cycles
 
 
 @pytest.fixture(scope="module")
@@ -288,7 +292,7 @@ def test_echo_is_refocused_on_the_column_axes_at_adc_start(adc_moments, params):
     for m in adc_moments:
         echo = m.pathways["echo"]
         assert len(echo.inversions_s) == 1
-        y, z = echo.at_adc_start[1:] * params.slice_thickness  # cycles across the width
+        y, z = echo.at_adc_start[1:] * params.column_width_m  # cycles across the width
         assert abs(y) < 0.01 and abs(z) < 0.01, (y, z)
 
 
@@ -296,11 +300,11 @@ def test_crushers_dephase_the_other_pathways_at_adc_start(adc_moments, params, s
     # Cycles across the column width on y. The 180° select gradient has at least the
     # time-bandwidth product in cycles: its amplitude is TBW / (duration × width).
     refocusing = next(b for b in _rf_blocks(seq_from_file) if b.rf.use == "refocusing")
-    select = refocusing.gy.area * params.slice_thickness
+    select = refocusing.gy.area * params.column_width_m
     assert select >= params.time_bw_product
     crusher = params.crusher_cycles
     for m in adc_moments:
-        cycles = {name: p.at_adc_start * params.slice_thickness for name, p in m.pathways.items()}
+        cycles = {name: p.at_adc_start * params.column_width_m for name, p in m.pathways.items()}
         assert set(cycles) == {"echo", "not refocused", "refocusing FID 1"}
         # Not refocused: both crushers and the whole select gradient.
         assert cycles["not refocused"][1] == pytest.approx(2 * crusher + select, abs=0.01)
@@ -316,7 +320,7 @@ def test_name_definition(seq, params):
 
 def test_fov_definition(seq, params):
     fov = seq.definitions["FOV"]
-    assert fov == pytest.approx([0.128, params.slice_thickness, params.slice_thickness])
+    assert fov == pytest.approx([0.128, params.column_width_m, params.column_width_m])
 
 
 def test_ui_positioning_is_enabled_from_the_first_block(seq):
@@ -340,12 +344,12 @@ def test_rf_and_adc_have_no_frequency_offset(seq):
 
 def test_short_te_is_rejected():
     with pytest.raises(ValueError, match="too short"):
-        se.build_sequence(se.SpinEchoParams(te=5e-3))
+        se.build_sequence(se.SpinEchoParams(te_s=5e-3))
 
 
 def test_narrow_bandwidth_does_not_fit_te_20ms():
     with pytest.raises(ValueError, match="too short"):
-        se.build_sequence(se.SpinEchoParams(bandwidth_per_pixel=50))
+        se.build_sequence(se.SpinEchoParams(bandwidth_per_pixel_hz=50))
 
 
 def test_main_writes_every_variant(tmp_path):

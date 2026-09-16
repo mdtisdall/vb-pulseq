@@ -1,5 +1,6 @@
 """Small helpers that the sequence and analysis modules share."""
 
+import copy
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -63,3 +64,10 @@ def slice_thickness(seq: pp.Sequence) -> float | None:
     """The SliceThickness definition of `seq` (m) as a float, or None when it has none."""
     nominal = seq.definitions.get("SliceThickness")
     return None if nominal is None else float(nominal)
+
+
+def on_axis(trap: SimpleNamespace, channel: str) -> SimpleNamespace:
+    """A copy of the trapezoid `trap` on `channel` ("x", "y" or "z")."""
+    copied = copy.copy(trap)
+    copied.channel = channel
+    return copied

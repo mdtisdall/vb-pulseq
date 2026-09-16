@@ -6,25 +6,25 @@ the phase-encode axis (y), matched crusher, then a readout gradient (x) with
 the spin echo (k = 0) on ADC sample N/2 (0-based), where FFT-based
 reconstruction and ISMRMRD expect k = 0. Only the column where the two selected slabs
 cross forms the echo. The column runs along the readout axis, so the readout
-encodes a 1-D profile along it: 128 mm FOV at 0.5 mm (256 pixels), sampled with
-2x oversampling (512 ADC samples) so that the edges of the Siemens receive
-bandpass filter fall outside the encoded FOV.
+encodes a 1-D profile along it. The readout is oversampled, so that the edges
+of the Siemens receive bandpass filter fall outside the encoded FOV.
+`SpinEchoParams` gives the FOV, the resolution and the oversampling factor.
 
 Both pulses are Shinnar-Le Roux (SLR) designs from sigpy with the same
 duration, time-bandwidth product and thickness: a linear-phase excitation
 pulse for the 90° and a spin-echo refocusing pulse for the 180°. The excitation
 cancels the phase of sigpy's minimum-phase alpha, so the slice rephaser leaves
-only about 0.14 rad of phase across the slice. SLR keeps both actual profiles
-close to the nominal thickness, so the column cross-section is roughly square
-(simulated FWHM about 5.1 mm × 4.7 mm for the 5 mm version and 3.1 mm × 2.8 mm
-for the 3 mm version).
+little phase across the slice. SLR keeps both actual profiles close to the
+nominal thickness, so the column cross-section is roughly square. The
+`seq-report` RF pulse profiles and column cross-section cards give the
+simulated widths and the residual phase.
 
-Gradients are capped at 20 mT/m and 50 T/m/s (`design_system`), below the
-hardware limits. This caps the readout bandwidth at about 426 Hz/pixel, and the
-crushers use 3 cycles so that every version fits TE 20 ms.
+Gradients are capped below the hardware limits (`design_system`). The cap also
+limits the readout bandwidth, and the crushers are short enough that every
+version fits its TE. `vb-spin-echo-bandwidths` prints the bandwidths that fit.
 
-`vb-spin-echo` writes one file for each column width (5 mm, 3 mm) and readout
-bandwidth (100, 260, 400 Hz/pixel), all at TE 20 ms and TR 5 s with 10 averages.
+`vb-spin-echo` writes one file for each column width and readout bandwidth in
+`VARIANTS`, with the `SpinEchoParams` defaults for everything else.
 Each average is one TR. The block with the ADC of average i sets the AVG
 counter to i (0-based), so the raw data header of each ADC gives its average.
 `shortest_tr` gives the shortest TR. The `vb-spin-echo-bandwidths` command
@@ -52,7 +52,7 @@ import pypulseq as pp
 from pypulseq.make_sigpy_pulse import sigpy_n_seq
 from pypulseq.sigpy_pulse_opts import SigpyPulseOpts
 
-from vb_pulseq.seq_utils import TIME_TOLERANCE, sample_time
+from vb_pulseq.seq_utils import TIME_TOLERANCE, on_axis, sample_time
 
 # Label flags that, when 1, make the interpreter ignore the UI FOV position,
 # rotation or scaling.
@@ -87,16 +87,16 @@ def design_system() -> pp.Opts:
 
 @dataclass(frozen=True)
 class SpinEchoParams:
-    te: float = 20e-3  # s
-    tr: float = 5.0  # s
-    slice_thickness: float = 5e-3  # m, both pulses: the column width along y and z
-    rf_duration: float = 6e-3  # s, both pulses
+    te_s: float = 20e-3  # s
+    tr_s: float = 5.0  # s
+    column_width_m: float = 5e-3  # m, both pulses: the column width along y and z
+    rf_duration_s: float = 6e-3  # s, both pulses
     time_bw_product: float = 6.0  # both pulses
     crusher_cycles: float = 3.0  # phase cycles across the column width, each crusher
-    fov_readout: float = 128e-3  # m, encoded FOV along the column
+    fov_readout_m: float = 128e-3  # m, encoded FOV along the column
     readout_matrix: int = 256  # pixels: 0.5 mm at 128 mm
     readout_oversampling: int = 2  # ADC samples for each pixel
-    bandwidth_per_pixel: float = 260.0  # Hz, 1 / ADC duration
+    bandwidth_per_pixel_hz: float = 260.0  # Hz, 1 / ADC duration
     num_averages: int = 10  # one TR each; the AVG counter of each ADC gives its average
 
 
@@ -107,13 +107,13 @@ BANDWIDTHS = (100, 260, 400)  # Hz/pixel
 
 
 def variant_name(params: SpinEchoParams) -> str:
-    return f"{params.slice_thickness * 1e3:g}mm_bw{params.bandwidth_per_pixel:g}"
+    return f"{params.column_width_m * 1e3:g}mm_bw{params.bandwidth_per_pixel_hz:g}"
 
 
 VARIANTS = {
     variant_name(params): params
     for params in (
-        SpinEchoParams(slice_thickness=thickness, bandwidth_per_pixel=bandwidth)
+        SpinEchoParams(column_width_m=thickness, bandwidth_per_pixel_hz=bandwidth)
         for thickness in COLUMN_WIDTHS.values()
         for bandwidth in BANDWIDTHS
     )
@@ -160,9 +160,9 @@ def _slr_pulse(
         flip_angle=flip_angle,
         phase_offset=phase_offset,
         system=system,
-        duration=params.rf_duration,
+        duration=params.rf_duration_s,
         delay=system.rf_dead_time,
-        slice_thickness=params.slice_thickness,
+        slice_thickness=params.column_width_m,
         time_bw_product=params.time_bw_product,
         pulse_cfg=SigpyPulseOpts(
             pulse_type="slr", ptype=ptype, ftype="ls", cancel_alpha_phs=ptype == "ex"
@@ -209,14 +209,17 @@ def column_events(params: SpinEchoParams, system: pp.Opts) -> ColumnEvents:
     # Same duration, time-bandwidth product and thickness for both pulses, so
     # both select gradients have the same amplitude.
     rf_ex, gz_ex, gz_reph = _slr_pulse(math.pi / 2, "ex", "excitation", params, system)
+    # Phase 90 degrees from the excitation, the CPMG condition: a flip-angle or B1
+    # error of the refocusing pulse then partly cancels instead of adding phase to
+    # the echo.
     rf_ref, gy_ref, _ = _slr_pulse(
         math.pi, "se", "refocusing", params, system, phase_offset=math.pi / 2
     )
-    gy_ref.channel = "y"  # sigpy_n_seq always returns the select gradient on z
+    gy_ref = on_axis(gy_ref, "y")  # sigpy_n_seq always returns the select gradient on z
     crusher = pp.make_trapezoid(
         channel="y",
         system=system,
-        area=params.crusher_cycles / params.slice_thickness,
+        area=params.crusher_cycles / params.column_width_m,
     )
     return ColumnEvents(
         rf_ex=rf_ex, gz_ex=gz_ex, gz_reph=gz_reph, rf_ref=rf_ref, gy_ref=gy_ref, crusher=crusher
@@ -234,7 +237,9 @@ def _readout_gradient_and_adc(
     Raises ValueError when the readout gradient is above the system limit.
     """
     num_samples = params.readout_matrix * params.readout_oversampling
-    dwell = _round_to_raster(1 / (params.bandwidth_per_pixel * num_samples), system.adc_raster_time)
+    dwell = _round_to_raster(
+        1 / (params.bandwidth_per_pixel_hz * num_samples), system.adc_raster_time
+    )
     adc_time = num_samples * dwell
     # pypulseq puts sample i at (i + 0.5) dwell after the ADC delay.
     echo_offset = (echo_sample(num_samples) + 0.5) * dwell
@@ -242,8 +247,8 @@ def _readout_gradient_and_adc(
     # its delay is rounded to 1 µs, so the flat top is one dwell and 1 µs longer
     # than the ADC. A flat top on a 2 * gradient raster puts its center on the raster.
     flat_time = _ceil_to_raster(adc_time + dwell + ADC_DELAY_RASTER, 2 * system.grad_raster_time)
-    # k-space covered while the ADC samples: readout_matrix / fov_readout.
-    amplitude = params.readout_matrix / params.fov_readout / adc_time
+    # k-space covered while the ADC samples: readout_matrix / fov_readout_m.
+    amplitude = params.readout_matrix / params.fov_readout_m / adc_time
     gx = pp.make_trapezoid(
         channel="x", system=system, flat_time=flat_time, flat_area=amplitude * flat_time
     )
@@ -335,17 +340,17 @@ def _repetition_blocks(
     Raises ValueError when TE is too short for these settings.
     """
     echo = echo_timing(column, readout, system)
-    if params.te < echo.shortest_te - TIME_TOLERANCE:
+    if params.te_s < echo.shortest_te - TIME_TOLERANCE:
         raise ValueError(
-            f"TE {params.te * 1e3:g} ms is too short for these RF, crusher and readout "
+            f"TE {params.te_s * 1e3:g} ms is too short for these RF, crusher and readout "
             f"settings; the shortest is {echo.shortest_te * 1e3:g} ms"
         )
     # Echo timing: excitation center -> refocusing center -> echo sample, each
     # interval TE/2. The two fills make up what the blocks themselves are short of.
     raster = system.block_duration_raster
     te_fills = (
-        _round_to_raster(params.te / 2 - echo.first, raster),
-        _round_to_raster(params.te / 2 - echo.second, raster),
+        _round_to_raster(params.te_s / 2 - echo.first, raster),
+        _round_to_raster(params.te_s / 2 - echo.second, raster),
     )
     return _tr_blocks(column, readout, te_fills)
 
@@ -373,13 +378,13 @@ def build_sequence(
     blocks = _repetition_blocks(params, column, readout, system)
     raster = system.block_duration_raster
     repetition_duration = sum(pp.calc_duration(*b) for b in blocks.values())
-    if params.tr < repetition_duration - TIME_TOLERANCE:
+    if params.tr_s < repetition_duration - TIME_TOLERANCE:
         shortest = _ceil_to_raster(repetition_duration, raster)
         raise ValueError(
-            f"TR {params.tr * 1e3:g} ms is shorter than one repetition; the shortest is "
+            f"TR {params.tr_s * 1e3:g} ms is shorter than one repetition; the shortest is "
             f"{shortest * 1e3:g} ms"
         )
-    tr_fill = _round_to_raster(params.tr - repetition_duration, raster)
+    tr_fill = _round_to_raster(params.tr_s - repetition_duration, raster)
     if tr_fill > 0:
         blocks["tr_fill"] = (pp.make_delay(tr_fill),)
 
@@ -401,10 +406,10 @@ def build_sequence(
     # Readout, phase encode, slice. Along x the FOV is the encoded FOV (the ADC
     # samples twice that); along y and z it is the column width. UI scaling
     # (NOSCL = 0) of each gradient starts from 1.
-    seq.set_definition("FOV", [params.fov_readout, params.slice_thickness, params.slice_thickness])
-    seq.set_definition("TE", params.te)
-    seq.set_definition("TR", params.tr)
-    seq.set_definition("SliceThickness", params.slice_thickness)
+    seq.set_definition("FOV", [params.fov_readout_m, params.column_width_m, params.column_width_m])
+    seq.set_definition("TE", params.te_s)
+    seq.set_definition("TR", params.tr_s)
+    seq.set_definition("SliceThickness", params.column_width_m)
     seq.set_definition("ReadoutOversamplingFactor", params.readout_oversampling)
     seq.set_definition("BandwidthPerPixel", 1 / (readout.adc.num_samples * readout.adc.dwell))
     return seq

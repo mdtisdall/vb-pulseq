@@ -4,6 +4,7 @@ import numpy as np
 import pypulseq as pp
 import pytest
 
+from vb_pulseq import seq_utils
 from vb_pulseq import spin_echo as se
 from vb_pulseq.profile_metrics import phase_peak_to_peak
 from vb_pulseq.rf_profiles import pulse_profiles, rephaser_area, unique_pulses
@@ -33,8 +34,8 @@ def test_spin_echo_has_one_excitation_and_one_refocusing_pulse(pulses, params):
     for p in pulses:
         assert len(p.blocks) == 2
         assert p.reason is None
-        assert p.nominal_m == pytest.approx(params.slice_thickness)
-        assert p.metrics["fwhm_m"] == pytest.approx(params.slice_thickness, rel=0.1)
+        assert p.nominal_m == pytest.approx(params.column_width_m)
+        assert p.metrics["fwhm_m"] == pytest.approx(params.column_width_m, rel=0.1)
         assert {"edge_width_m", "passband_ripple", "stopband_level"} <= set(p.metrics)
     ex, ref = pulses
     assert ex.flip_deg == pytest.approx(90, abs=0.5)
@@ -42,7 +43,7 @@ def test_spin_echo_has_one_excitation_and_one_refocusing_pulse(pulses, params):
     assert set(ex.profiles) == {"mxy_abs", "mz", "phase"}
     assert set(ref.profiles) == {"beta_sq"}
     assert len(ex.x_m) == 401
-    assert ex.x_m[-1] == pytest.approx(2 * params.slice_thickness)
+    assert ex.x_m[-1] == pytest.approx(2 * params.column_width_m)
 
 
 def test_unique_pulses_keep_block_order(seq):
@@ -110,20 +111,9 @@ def test_block_pulse_without_gradient():
     assert p.energy_ut2_ms == pytest.approx(b1_ut**2 * 2, rel=1e-3)
 
 
-def _trapezoid_on(g, channel):
-    return pp.make_trapezoid(
-        channel=channel,
-        system=SYSTEM,
-        amplitude=g.amplitude,
-        rise_time=g.rise_time,
-        flat_time=g.flat_time,
-        delay=g.delay,
-    )
-
-
 def test_gradients_on_two_axes():
     rf, gz, _ = _sinc()
-    gx = _trapezoid_on(gz, "x")
+    gx = seq_utils.on_axis(gz, "x")
     seq = pp.Sequence(SYSTEM)
     seq.add_block(rf, gz, gx)
     (p,) = pulse_profiles(seq)
