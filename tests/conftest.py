@@ -1,5 +1,36 @@
+import functools
+
 import pytest
 from pypulseq.utils.safe_pns_prediction import safe_example_hw
+from sigpy.mri.rf import slr
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _cache_slr_pulse_designs():
+    """Cache sigpy's SLR pulse design (`dzrf`) for the session.
+
+    The tests design the same few pulses over and over, which was most of the
+    pytest time. `dzrf` gives the same result for the same arguments, so this
+    patches it with a wrapper that designs each pulse once and returns a copy
+    of the cached array on every call.
+    """
+    real_dzrf = slr.dzrf
+    cache = {}
+
+    @functools.wraps(real_dzrf)
+    def cached_dzrf(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        try:
+            hash(key)
+        except TypeError:
+            return real_dzrf(*args, **kwargs)
+        if key not in cache:
+            cache[key] = real_dzrf(*args, **kwargs)
+        return cache[key].copy()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(slr, "dzrf", cached_dzrf)
+        yield
 
 
 @pytest.fixture
