@@ -283,6 +283,7 @@ time of sample N/2 minus the refocusing center is TE/2 within 0.5 µs.
 - The RF pulse center is the time that pypulseq gives for it. For these SLR
   pulses that is the middle of the pulse duration, which pypulseq stores with
   the pulse when it makes it.
+  `test_pulse_acts_at_its_center` checks that each pulse acts at that time.
 - This checks RF timing only. The next test checks that the gradients put k = 0
   on the same sample.
 
@@ -439,56 +440,70 @@ phase over |z| ≤ 0.4W and checks that its peak-to-peak range is less than
   about 0.7 rad, so the 0.2 rad limit detects the loss of that cancellation.
   The measured value is about 0.14 rad.
 
-#### `test_refocusing_pulse_acts_at_its_center`
+#### `test_pulse_acts_at_its_center`
 
-**Checks:** The refocusing pulse acts at the time that the echo timing and the
-pathway moments use as its center, which is half its duration, within 10 µs.
+**Checks:** The excitation pulse and the refocusing pulse each act at the time
+that the echo timing and the pathway moments use as its center, which is half
+its duration: within 20 µs for the excitation and within 10 µs for the
+refocusing pulse.
 
-**How:** The test takes the refocusing pulse block. It checks that the RF
-starts at the end of the rise ramp of the select gradient, so the gradient is
-on its flat top for the whole pulse, and that the RF samples last 6 ms. It
-then finds the time at which the pulse acts, from a Bloch simulation of the
-pulse with its select gradient at 161 positions over |y| ≤ 0.4W:
+**How:** The test runs once for each pulse. It takes the first block with that
+pulse, and its select gradient (z for the excitation, y for the refocusing
+pulse). It checks that the RF starts at the end of the rise ramp of the select
+gradient, so the gradient is on its flat top for the whole pulse, and that the
+RF samples last 6 ms. It then finds the time at which the pulse acts, from a
+Bloch simulation of the pulse with its select gradient at 161 positions over
+±0.4W:
 
+- A pulse acts at time tc of its duration T, with the gradient on for all of T.
+- The excitation gives Mxy a phase that changes linearly across the slice,
+  with slope 2π × gradient × (T − tc).
 - The echo of a crushed spin echo is β² times the conjugate of the Mxy before
-  the pulse.
-- A pulse that acts at time tc of its duration T, with the gradient on for all
-  of T, gives β² a phase that changes linearly across the slice, with slope
+  the refocusing pulse. The refocusing pulse gives β² a phase with slope
   2π × gradient × (T − 2tc).
-- The test fits a straight line to the unwrapped phase of β² and calculates
-  tc from the slope.
+- The test fits a straight line to the unwrapped phase (of Mxy or of β²) and
+  calculates tc from the slope.
 
-tc must be equal to pypulseq's center of the pulse within 10 µs.
+tc must be equal to pypulseq's center of the pulse within the tolerance. The
+measured tc is about 6.5 µs after the center for the excitation and about
+1.9 µs after it for the refocusing pulse.
 
 **Assumptions:**
 
-- The phase of β² that comes from the rotation itself has no linear part
-  across the passband. So all of the fitted slope comes from the time at which
-  the pulse acts.
+- The phase that comes from the rotation itself has no linear part across the
+  passband. So all of the fitted slope comes from the time at which the pulse
+  acts. For the excitation, the phase that is left after the fit is about
+  0.12 rad, from the α phase that the cancellation does not remove.
 - The phase changes by less than π between neighboring positions, so it
   unwraps correctly.
-- The tolerance is 10 µs. An offset of 10 µs would leave about 0.13 rad of
-  echo phase across the column (2π × RF bandwidth × 2 × offset). The test does
-  not calculate the phase that is left.
-- Only the refocusing pulse is checked this way. For the excitation pulse,
-  `test_slice_rephaser_leaves_little_residual_phase` checks the result of its
-  timing.
+- An excitation offset moves the echo by the offset. A refocusing offset moves
+  it by 2 × the offset. So both tolerances allow about 0.13 rad of echo phase
+  across the column (2π × RF bandwidth × echo shift). The test does not
+  calculate the phase that is left.
+- An SLR excitation without the cancellation of the minimum-phase α acts about
+  115 µs before its center, so the 20 µs limit detects the loss of that
+  cancellation.
+- `test_slice_rephaser_leaves_little_residual_phase` checks the rephaser area,
+  not this center. Both come from the same center position in pypulseq, so
+  only this test detects a center that is wrong for the echo timing.
 - The next test checks the method that finds tc.
 
 #### `test_effective_center_finds_a_shifted_pulse`
 
-**Checks:** The method that finds the time at which a refocusing pulse acts
-moves by exactly the added time when the pulse starts later.
+**Checks:** For each of the two pulses, the method that finds the time at
+which the pulse acts moves by exactly the added time when the pulse starts
+later.
 
-**How:** The test takes the default refocusing pulse (5 mm) and its select
-gradient amplitude. It finds the time at which the pulse acts, with the method
-of the previous test. It adds 300 zero samples before the pulse, which is free
-precession under the same gradient, and finds the time again. The second time
-must be 300 sample times later than the first, within 1 µs.
+**How:** The test runs once for the excitation and once for the refocusing
+pulse. It takes the default pulse (5 mm) and its select gradient amplitude. It
+finds the time at which the pulse acts, with the method of the previous test.
+It adds 300 zero samples before the pulse, which is free precession under the
+same gradient, and finds the time again. The second time must be 300 sample
+times later than the first, within 1 µs.
 
 **Assumptions:**
 
-- This test runs once, not once for each version.
+- This test runs once for each pulse, not once for each version.
 - A shift test shows that the method follows a change in timing. It does not
   show that the absolute time is correct. That comes from the relation between
   the slope and the time, in the previous test.
