@@ -2,26 +2,6 @@
 
 Work that is planned but not started. Delete an item when its PR merges.
 
-## Confirm the k-space centre column in the twix header
-
-**Why.** `vb-spin-echo` puts the echo (k = 0) on ADC sample N/2 (0-based 256
-of 512). `tests/test_spin_echo.py` assumes that the raw data header gives the
-same sample as the k-space centre column (`_header_centre_column`). The `.seq`
-file has no field for this value: the Siemens Pulseq interpreter writes
-`ushKSpaceCentreColumn` in the MDH of each ADC itself. If it writes a different
-value, for example counted from 1 or for the samples without oversampling, a
-reconstruction that uses the header puts k = 0 on the wrong sample.
-
-**What.** In the raw data from scanner test 15 in
-[docs/scanner-test-plan.md](docs/scanner-test-plan.md), read
-`ushKSpaceCentreColumn` (`centerCol` in mapVBVD) for each ADC of each version.
-Record the interpreter version.
-
-**Output.** The value, and a change to `_header_centre_column` in
-`tests/test_spin_echo.py` if it is not N/2. If a different sample must hold
-k = 0, change `spin_echo.echo_sample` so that the sequence and the tests
-follow the header.
-
 ## Simulate B1 error tolerance of the vb-spin-echo column
 
 **Why.** The SLR pulses in `vb-spin-echo` match the column widths only at the

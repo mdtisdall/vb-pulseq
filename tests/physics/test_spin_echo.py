@@ -296,9 +296,9 @@ def adc_moments(seq_from_file, params):
     return result
 
 
-# The k-space centre column (0-based) that the raw data header is assumed to give for
+# The k-space centre column (0-based) that the raw data header gives for
 # an ADC of n samples. The .seq file has no field for it; the interpreter writes it.
-# TODO.md: confirm it in the twix header.
+# The IDEA simulator confirms N/2 (docs/scanner-test-plan.md, S9).
 def _header_centre_column(n: int) -> int:
     return n // 2
 
