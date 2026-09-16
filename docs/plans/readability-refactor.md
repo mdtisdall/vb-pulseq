@@ -1,6 +1,7 @@
 # Plan: readability refactor
 
-Status: not started.
+Status: phases 0 to 7 are merged, in PRs #26, #27, #29, #30, #31, #32, #33 and #34.
+Phase 8 is not started and needs D4. The deferred phases X1 and X2 need D5 and D6.
 
 This plan implements part 2 ("Simplification and readability") of the code
 review on branch `docs/code-review-report`
@@ -41,19 +42,21 @@ Base: `origin/main` at `7f29eb7`.
 11. `ruff format` also formats Python code blocks in Markdown files. Format code blocks in documents before the check.
 12. Give each sub-agent its own scratch directory, `<scratchpad>/<phase>/agent/`. Tell it to write nothing outside that directory and the worktree. In Phase 2 a sub-agent used the phase scratch directory for its own comparison and deleted the reference outputs of the output check.
 13. Do not let a sub-agent run `scripts/refactor-outputs`. Two runs at the same time interfere. The main agent runs it.
+14. Name the forbidden git commands in each sub-agent prompt: `reset`, `restore`, `checkout`, `clean`, `stash`, `add`, `commit`, `push`, `rebase`, `merge`, `worktree`. "Do not run git commands that write" is not enough. In Phase 4 a sub-agent ran `git reset` and discarded another task's finished work in the same worktree. To read an earlier version of a file, a sub-agent runs `git show HEAD:<path> > <its scratch directory>/<name>`.
+15. After each group of sub-agents, run `git status` and check that every file you expect is changed, and that no earlier change is gone. A report that says "done" is not evidence that the work is still in the worktree.
 
 ## Decisions to make before the work starts
 
 The main agent asks the user these questions (AskUserQuestion) before the phase that needs the answer.
 
-| ID | Question | Needed by |
-|---|---|---|
-| D1 | Units: put the unit in the name (`te_s`, `column_width_m`) or in a comment, as `SpinEchoParams` does now? | Phase 4 |
-| D2 | Why does the 180° pulse have a phase offset of π/2? Give the text for the comment. | Phase 4 |
-| D3 | Report layout: a package `vb_pulseq/report/` with one module for each card? Must `vb_pulseq.report` still export `_max_envelope`, `_active_samples` and `_PNS_MAX_POINTS` for the tests? | Phase 7 |
-| D4 | Tests: split into `tests/physics/` and `tests/tools/`? | Phase 8 |
-| D5 | "Result or reason" dataclasses (2.3): change them, or keep them? | Deferred phase X1 |
-| D6 | Numbers in the docs (2.1 (i)): remove them from the `spin_echo.py` docstring only, or also generate the test plan tables from the tools? | Phase 4 and deferred phase X2 |
+| ID | Question | Needed by | Answer |
+|---|---|---|---|
+| D1 | Units: put the unit in the name (`te_s`, `column_width_m`) or in a comment, as `SpinEchoParams` does now? | Phase 4 | The unit in the name, for every field that has one. |
+| D2 | Why does the 180° pulse have a phase offset of π/2? Give the text for the comment. | Phase 4 | The CPMG condition: 90° from the excitation, so a flip-angle or B1 error of the refocusing pulse partly cancels instead of adding phase to the echo. |
+| D3 | Report layout: a package `vb_pulseq/report/` with one module for each card? Must `vb_pulseq.report` still export `_max_envelope`, `_active_samples` and `_PNS_MAX_POINTS` for the tests? | Phase 7 | A package with one module for each card. The tests import the three names from the card module that owns them. |
+| D4 | Tests: split into `tests/physics/` and `tests/tools/`? | Phase 8 | Not answered yet. |
+| D5 | "Result or reason" dataclasses (2.3): change them, or keep them? | Deferred phase X1 | Not answered yet. |
+| D6 | Numbers in the docs (2.1 (i)): remove them from the `spin_echo.py` docstring only, or also generate the test plan tables from the tools? | Phase 4 and deferred phase X2 | Trim the docstring only. Deferred phase X2 stays deferred. |
 
 ## Phase order and parallel work
 
@@ -320,6 +323,8 @@ Run `scripts/check` and the output check. `bandwidths.txt` must be identical.
 
 ## Phase 4: names, units and comments (`feature/spin-echo-names`)
 
+Status: done. PR #33, merged on 2026-09-16 as `c386500`. The output check was identical to `e6703bb`.
+
 Review items: 2.1 (f) and (i). Needs D1, D2 and D6.
 
 ### Task 4.1: rename and units (T1, G1)
@@ -371,6 +376,8 @@ Tier reason: edits with exact text from D2 and D6.
 
 ## Phase 5: report template, style and script as files (`feature/report-assets`)
 
+Status: done. PR #31, merged on 2026-09-15 as `2575c4e`. The output check was identical to `188ec06`.
+
 Review items: 2.2 (package data, template substitution).
 
 ### Task 5.1: move the assets (T2, G1)
@@ -398,6 +405,8 @@ Note: hatchling puts non-Python files in the package directory into the wheel. T
 
 ## Phase 6: one Lane dataclass (`feature/report-lane`)
 
+Status: done. PR #32, merged on 2026-09-15 as `e6703bb`. Rebased onto PR #31 first. The output check was identical to `2575c4e`.
+
 Review items: 2.2 (Lane dataclass, `column_data`).
 
 ### Task 6.1: Lane dataclass (T2, G1)
@@ -421,6 +430,8 @@ Run `scripts/check` and the output check. The HTML must be identical, including 
 
 ## Phase 7: report package (`feature/report-package`)
 
+Status: done. PR #34, merged on 2026-09-16 as `655d48a`. Rebased onto PR #33 first. The output check was identical to `c386500`.
+
 Review item: 2.2 (one module for each card). Needs D3. Starts after Phases 5 and 6 merge.
 
 The layout below assumes D3 is "yes". Change the names if D3 gives other names.
@@ -428,7 +439,7 @@ The layout below assumes D3 is "yes". Change the names if D3 gives other names.
 | Module | Content |
 |---|---|
 | `report/__init__.py` | `SEQUENCES`, `timing_errors`, `render_report`, `write_report`, `main` |
-| `report/html.py` | `_table`, `_fmt`, `_sig`, `_blocks_cell`, `Lane` |
+| `report/markup.py` | `_table`, `_fmt`, `_sig`, `_blocks_cell`, `_points`, `Lane`, `_lanes_json`, `_AXIS_COLOR` |
 | `report/diagram.py` | `_gradient_points`, `_points`, `sequence_data`, `_timing_html` |
 | `report/pulses_card.py` | pulse profile data, table and charts |
 | `report/column_card.py` | column data and HTML |
@@ -450,6 +461,10 @@ Tier reason: git writes.
 
 ### Task 7.2: make the card modules (T1, six sub-agents, G2)
 
+Result: one `sonnet` sub-agent did the whole split, not six `haiku` agents. Every card module imports the shared module. Parallel agents would have needed two waves for that. They could also have disagreed on where each helper belongs.
+
+The shared module is `markup.py`, not `html.py`. A submodule named `html` shadows the standard library `html` in the package. Importing the submodule binds its name on the package, and that namespace is the namespace of `__init__.py`. `render_report` there uses `html.escape`.
+
 Each sub-agent owns one new module from the table, except `__init__.py`.
 
 Tier reason: copy functions without changes. Six files, no shared file.
@@ -459,7 +474,7 @@ Tier reason: copy functions without changes. Six files, no shared file.
 3. Do not change `__init__.py`.
 4. Run `uv run python -c "import vb_pulseq.report.<module>"`.
 
-Dependency between modules: the card modules import `html.py`. The sub-agents write against the function names in the table. The main agent checks the imports after G2.
+Dependency between modules: the card modules import `markup.py`. The sub-agents write against the function names in the table. The main agent checks the imports after G2.
 
 ### Task 7.3: change `__init__.py` and the tests (T1, G3)
 
