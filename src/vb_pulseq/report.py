@@ -7,6 +7,7 @@ is inline SVG, drawn by an inline script, with a hover crosshair.
 """
 
 import argparse
+import dataclasses
 import html
 import importlib.resources
 import json
@@ -53,6 +54,30 @@ def _substitute(template: str, replacements: dict[str, str]) -> str:
     return page
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Lane:
+    """One chart lane (a waveform, an RF pulse profile, a spectrum trace or a PNS trace).
+    Field order is the JSON key order that `dataclasses.asdict` gives."""
+
+    id: str
+    title: str
+    unit: str
+    color: str
+    kind: str = "line"
+    segments: list
+    domain: list
+    ticks: list
+    tick_labels: list
+    empty: bool = False
+    fill: float | None = None
+
+
+def _lanes_json(lanes: list) -> list[dict]:
+    """Each lane as a JSON-ready dict: a `Lane` via `dataclasses.asdict`, or a dict (the ADC
+    gate lane) unchanged."""
+    return [dataclasses.asdict(lane) if isinstance(lane, Lane) else lane for lane in lanes]
+
+
 def timing_errors(seq: pp.Sequence) -> list[dict]:
     """Errors from `Sequence.check_timing`, one dict for each."""
     ok, report = seq.check_timing()
@@ -84,7 +109,7 @@ def _fmt(v: float) -> str:
     return f"{v:.3g}".replace("-", "−")
 
 
-def _value_lane(lane_id, title, unit, color, segments, symmetric, has_events, fill=0.0):
+def _value_lane(lane_id, title, unit, color, segments, symmetric, has_events, fill=0.0) -> Lane:
     values = [abs(v) for seg in segments for _, v in seg]
     peak = max(values, default=0.0)
     if peak == 0.0:
@@ -101,19 +126,18 @@ def _value_lane(lane_id, title, unit, color, segments, symmetric, has_events, fi
         )
     else:
         domain, ticks, labels = [0.0, 1.1 * peak], [0.0, peak], ["0", _fmt(peak)]
-    return {
-        "id": lane_id,
-        "title": title,
-        "unit": unit,
-        "color": color,
-        "kind": "line",
-        "segments": segments,
-        "domain": domain,
-        "ticks": ticks,
-        "tick_labels": labels,
-        "empty": not has_events,
-        "fill": fill,
-    }
+    return Lane(
+        id=lane_id,
+        title=title,
+        unit=unit,
+        color=color,
+        segments=segments,
+        domain=domain,
+        ticks=ticks,
+        tick_labels=labels,
+        empty=not has_events,
+        fill=fill,
+    )
 
 
 def sequence_data(seq: pp.Sequence) -> dict:
@@ -189,8 +213,8 @@ def sequence_data(seq: pp.Sequence) -> dict:
             symmetric=False,
             has_events=bool(rf_mag),
         ),
-        {
-            **_value_lane(
+        dataclasses.replace(
+            _value_lane(
                 "rf_phase",
                 "RF phase",
                 "rad",
@@ -199,11 +223,11 @@ def sequence_data(seq: pp.Sequence) -> dict:
                 symmetric=True,
                 has_events=bool(rf_phase),
             ),
-            "domain": [-1.1 * math.pi, 1.1 * math.pi],
-            "ticks": [-math.pi, 0.0, math.pi],
-            "tick_labels": ["−π", "0", "π"],
-            "fill": None,
-        },
+            domain=[-1.1 * math.pi, 1.1 * math.pi],
+            ticks=[-math.pi, 0.0, math.pi],
+            tick_labels=["−π", "0", "π"],
+            fill=None,
+        ),
         {
             "id": "adc",
             "title": "ADC",
@@ -234,7 +258,7 @@ def sequence_data(seq: pp.Sequence) -> dict:
     return {
         "duration_ms": duration_ms,
         "first_adc_window_ms": round(first_adc_window_ms, 4),
-        "lanes": lanes,
+        "lanes": _lanes_json(lanes),
         "blocks": blocks,
     }
 
@@ -322,7 +346,7 @@ _PULSE_TABLE_HEADERS = [
 ]
 
 
-def _pulse_lane(lane_id: str, x_mm: np.ndarray, values: np.ndarray, color: str, keep=None) -> dict:
+def _pulse_lane(lane_id: str, x_mm: np.ndarray, values: np.ndarray, color: str, keep=None) -> Lane:
     """One profile lane. With `keep` (a boolean array), only the kept points are drawn,
     as continuous segments."""
     title, unit, domain, ticks, tick_labels = _PULSE_LANES[lane_id]
@@ -339,19 +363,16 @@ def _pulse_lane(lane_id: str, x_mm: np.ndarray, values: np.ndarray, color: str, 
                 current = []
         if current:
             segments.append(current)
-    return {
-        "id": lane_id,
-        "title": title,
-        "unit": unit,
-        "color": color,
-        "kind": "line",
-        "segments": segments,
-        "domain": domain,
-        "ticks": ticks,
-        "tick_labels": tick_labels,
-        "empty": False,
-        "fill": None,
-    }
+    return Lane(
+        id=lane_id,
+        title=title,
+        unit=unit,
+        color=color,
+        segments=segments,
+        domain=domain,
+        ticks=ticks,
+        tick_labels=tick_labels,
+    )
 
 
 def pulse_profile_data(seq: pp.Sequence) -> list[dict]:
@@ -359,7 +380,7 @@ def pulse_profile_data(seq: pp.Sequence) -> list[dict]:
     in that order. `x` is given in mm; other values keep their `rf_profiles` units."""
     out = []
     for p in rf_profiles.pulse_profiles(seq):
-        lanes: list[dict] = []
+        lanes: list[Lane] = []
         metrics: dict = {}
         if p.reason is None:
             color = _AXIS_COLOR[p.axis]
@@ -398,7 +419,7 @@ def pulse_profile_data(seq: pp.Sequence) -> list[dict]:
                 "peak_b1_ut": round(p.peak_b1_ut, 4),
                 "energy_ut2_ms": round(p.energy_ut2_ms, 4),
                 "nominal_mm": round(p.nominal_m * 1e3, 4) if p.nominal_m is not None else None,
-                "lanes": lanes,
+                "lanes": _lanes_json(lanes),
                 "metrics": metrics,
             }
         )
@@ -469,27 +490,27 @@ def _column_axis_json(a: ColumnAxis) -> dict:
     }
 
 
+def _mm(value_m: float | None) -> float | None:
+    """`value_m` in millimeters, rounded, or None."""
+    return round(value_m * 1e3, 4) if value_m is not None else None
+
+
+def _round4(value: float | None) -> float | None:
+    """`value` rounded to 4 digits, or None."""
+    return round(value, 4) if value is not None else None
+
+
 def column_data(seq: pp.Sequence) -> dict:
     """Column cross-section (`column.column_cross_section`) as JSON-ready data, in mm."""
     cs = column_cross_section(seq)
-    if cs.reason is not None:
-        return {
-            "reason": cs.reason,
-            "nominal_mm": round(cs.nominal_m * 1e3, 4) if cs.nominal_m is not None else None,
-            "excitation": None,
-            "refocusing": None,
-            "half_width_mm": None,
-            "signal_fraction": None,
-            "center_signal": None,
-        }
     return {
-        "reason": None,
-        "nominal_mm": round(cs.nominal_m * 1e3, 4),
-        "excitation": _column_axis_json(cs.excitation),
-        "refocusing": _column_axis_json(cs.refocusing),
-        "half_width_mm": round(cs.half_width_m * 1e3, 4),
-        "signal_fraction": round(cs.signal_fraction, 4),
-        "center_signal": round(cs.center_signal, 4),
+        "reason": cs.reason,
+        "nominal_mm": _mm(cs.nominal_m),
+        "excitation": _column_axis_json(cs.excitation) if cs.excitation is not None else None,
+        "refocusing": _column_axis_json(cs.refocusing) if cs.refocusing is not None else None,
+        "half_width_mm": _mm(cs.half_width_m),
+        "signal_fraction": _round4(cs.signal_fraction),
+        "center_signal": _round4(cs.center_signal),
     }
 
 
@@ -587,24 +608,23 @@ def spectrum_data(seq: pp.Sequence) -> dict:
         domain, ticks, labels = [0.0, 1.0], [0.0], ["0"]
     series = [(f"g{a}", f"G{a}", _AXIS_COLOR[a], s.axes[a]) for a in "xyz"]
     series.append(("rss", "RSS", "ink-2", s.rss))
-    out["lanes"] = [
-        {
-            "id": lane_id,
-            "title": title,
-            "unit": _SPECTRUM_UNIT,
-            "color": color,
-            "kind": "line",
-            "segments": [
-                [[round(float(f), 3), _sig(float(v))] for f, v in zip(s.frequency_hz, values)]
-            ],
-            "domain": domain,
-            "ticks": ticks,
-            "tick_labels": labels,
-            "empty": False,
-            "fill": None,
-        }
-        for lane_id, title, color, values in series
-    ]
+    out["lanes"] = _lanes_json(
+        [
+            Lane(
+                id=lane_id,
+                title=title,
+                unit=_SPECTRUM_UNIT,
+                color=color,
+                segments=[
+                    [[round(float(f), 3), _sig(float(v))] for f, v in zip(s.frequency_hz, values)]
+                ],
+                domain=domain,
+                ticks=ticks,
+                tick_labels=labels,
+            )
+            for lane_id, title, color, values in series
+        ]
+    )
     out["bands"] = [
         {
             "low_hz": b.resonance.low_hz,
@@ -763,20 +783,17 @@ def _peak_tr_window(seq: pp.Sequence, peak_time_s: float | None) -> tuple[float,
     return start, min(start + tr, duration)
 
 
-def _pns_lane(lane_id: str, title: str, color: str, top: float, t, values) -> dict:
-    return {
-        "id": lane_id,
-        "title": title,
-        "unit": "%",
-        "color": color,
-        "kind": "line",
-        "segments": [_points(t, values, digits=2)],
-        "domain": [0.0, top],
-        "ticks": [0.0, 100.0],
-        "tick_labels": ["0", "100"],
-        "empty": False,
-        "fill": None,
-    }
+def _pns_lane(lane_id: str, title: str, color: str, top: float, t, values) -> Lane:
+    return Lane(
+        id=lane_id,
+        title=title,
+        unit="%",
+        color=color,
+        segments=[_points(t, values, digits=2)],
+        domain=[0.0, top],
+        ticks=[0.0, 100.0],
+        tick_labels=["0", "100"],
+    )
 
 
 def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
@@ -816,6 +833,8 @@ def pns_data(seq: pp.Sequence, gradient_asc: str | Path | None = None) -> dict:
             t, v = _active_samples(p.t_s[inside], 100 * values[inside], _PNS_ZERO_PERCENT)
             t, v = _max_envelope(t, v, _PNS_MAX_POINTS)
             out["peak_tr_lanes"].append(_pns_lane(lane_id, title, color, top, t, v))
+    out["lanes"] = _lanes_json(out["lanes"])
+    out["peak_tr_lanes"] = _lanes_json(out["peak_tr_lanes"])
     return out
 
 
