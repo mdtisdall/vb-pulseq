@@ -364,27 +364,6 @@ to it, and that the ReadoutOversamplingFactor definition is 2.
 - Only the ADC of the first readout block is checked. The other averages use
   the same ADC event.
 
-#### `test_readout_prephaser_is_before_the_refocusing_pulse`
-
-**Checks:** The readout prephaser area is equal to the readout gradient area
-from the start of the readout gradient to the center of sample N/2.
-
-**How:** The test finds the first block that has no RF and no ADC, and has
-gradients on both x and z. That is the block with the slice rephaser and the
-readout prephaser. It calculates the readout gradient area up to sample N/2:
-the flat-top amplitude multiplied by the time from the block start to the
-sample, minus half the rise time (the ramp has half the area of a flat part of
-the same length). The prephaser area must be equal to that, with the same sign.
-
-**Assumptions:**
-
-- The prephaser has the same sign as the readout because the refocusing pulse
-  between them inverts the prephaser's moment.
-- The test does not check the block order. It takes it that the only block
-  with x and z gradients and no RF is before the refocusing pulse. The name of
-  the test describes the design, not something the test checks.
-- The readout gradient starts at the start of its block (no gradient delay).
-
 #### `test_adc_is_on_the_readout_flat_top`
 
 **Checks:** The whole ADC window is inside the flat top of the readout
