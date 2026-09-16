@@ -1,6 +1,6 @@
 # Scanner test plan: `vb-spin-echo` column spin echo with readout
 
-Status: not run yet.
+Status: simulator test S1 passed (2026-09-16). The other tests are not run yet.
 
 The sequence has passed only offline checks: the pypulseq timing check, unit
 tests, and Bloch simulations of the pulses. No offline check yet shows how the
@@ -87,13 +87,16 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 ## Simulator setup
 
 - Use an IDEA installation for the scanner's software line (XA60) and the same Pulseq interpreter build as the scanner. Select the system configuration of the scanner (Prisma). Record: IDEA version, interpreter version, system configuration, `.seq` file git commit.
-- Load the `.seq` file into the Pulseq interpreter, set the protocol in POET, and simulate with RF phase output (`sim /RFP+`).
+- Load the `.seq` file into the Pulseq interpreter, set the protocol in POET, and simulate with RF phase output (`sim /RFP+`). The S1 simulation used `/RFD+` without `/RFP+` and wrote no `_RFP` file: S2 and S6 need it.
 - Keep these files for each simulation: `_INF`, `_RFD`, `_RFP`, `_GRX`, `_GRY`, `_GRZ`, and `_ADC` and `_NC1` if the simulator writes them. Name each set `<version>_S<test>_<case>`, for example `5mm_bw260_S2_case1`.
-- Record the transmitter reference voltage of the simulation (S11). dsv2pulseq uses 223.529 V by default.
+- Record the transmitter reference voltage of the simulation (S11). dsv2pulseq uses 223.529 V by default. The S1 simulation used 250 V (`sTXSPEC.asNucleusInfo[0].flReferenceAmplitude` in `SimulationProtocol.pro`).
 - What the files contain:
+  - The simulator names each file `SimulationProtocol_<type>.dsv`. The values are compressed: each value is the change from the previous sample, and two equal values in a row are followed by the number of further repeats.
+  - `SimulationProtocol.pro` is the protocol. It has the UI geometry (`sSliceArray.asSlice[0]`), the dwell time (`sRXSPEC.alDwellTime[0]`) and the `.seq` file name (`sWipMemBlock.tFree`).
   - `_INF` lists each event block with the time of each event. Its `Freq/Phase` column gives the frequency and phase of each RF and ADC event. In the Siemens example files the first number is the frequency (Hz); confirm this with S2 case 0 against case 1. The header of each ADC (`adc MeasHeader`) has the MDH fields, including the loop counters, the slice position (`sSD.sSlicePosVec`) and the rotation as a quaternion (`sSD.aflQuaternion`).
-  - `_RFD` and `_RFP` give the RF magnitude (V) and phase (degrees) on a 5 µs raster.
-  - `_GRX`, `_GRY` and `_GRZ` give the gradients. Confirm that these are physical axes with the sagittal case of S4.
+  - `_RFD` and `_RFP` give the RF magnitude (V) and phase (degrees) on a 5 µs raster. With a two-channel transmit system configuration (the S1 simulation used `021_XR_2Tx_128Rx`), `_RFD` is channel 0 and `_RF2` is channel 1. The two channels have different amplitudes.
+  - `_GRX`, `_GRY` and `_GRZ` give the gradients (mT/m) on a 10 µs raster. Confirm that these are physical axes with the sagittal case of S4. In S1 the gradients and the RF were 5 µs earlier than the `.seq` file, which is half of the gradient raster: this comes from how the file is sampled, not from a delay. The ADC had no shift.
+  - The interpreter starts the sequence after a 1000 µs lead-in, with a 20 µs block that sets the frequency and phase. Block 1 of the `.seq` file starts at 1020 µs, and TR n starts at 1020 µs + n × TR.
 - If a UI shift leaves every `Freq/Phase` value at 0, the interpreter may put the offset in the RF phase instead. Then the slope of `_RFP` during each pulse gives its frequency (Hz = slope in degrees per second ÷ 360), and `_NC1` gives the ADC frequency.
 - Siemens patient-axis conventions can change the sign of an offset. Compare magnitudes and which event gets the offset; S2 case 4 uses a different shift on each axis so that the axis mapping is clear.
 - The `.seq` file runs 10 averages at TR 5 s (50 s). If the simulation is too slow, ask for a copy with one average.
@@ -138,6 +141,13 @@ expectation is 0.
 4. Every RF and ADC event should have frequency 0. The 180° may show its 90° phase offset.
 
 Pass when the played waveforms match the `.seq` file and nothing is offset at isocenter.
+
+Result (2026-09-16): pass. See the [results log](#simulator). The UI phase FOV
+is locked to the FOV definition: POET shows a nominal minimum of about 6.9 %,
+but an entered value reverts to 3.9 % (5 mm) or 2.3 % (3 mm). The simulated
+`5mm_bw260` protocol stores `dPhaseFOV` 5.0 mm, so 3.9 % is a rounded display
+value. The stored value for the 3 mm versions is not confirmed yet: check
+`dPhaseFOV` in the `.pro` file of the S2 simulations with `3mm_bw260`.
 
 ### S2. Translation along each logical axis
 
@@ -218,7 +228,7 @@ matters if averages are ever combined as complex data.
 With `5mm_bw260`:
 
 1. Set the UI slice thickness to 10 mm. The 90° select gradient and the slice rephaser should halve (4.70 to 2.35 mT/m), and with a 10 mm slice shift the 90° offset should halve to 1000 Hz.
-2. Change the phase FOV, as far as the UI allows. Record what scales with it: the 180° select gradient, the crushers (19.85 mT/m at 5 mm), or both. A gradient that scales up must stay within the hardware limits, and crushers that scale change how much is crushed across the column.
+2. Change the phase FOV, as far as the UI allows. Record what scales with it: the 180° select gradient, the crushers (19.85 mT/m at 5 mm), or both. A gradient that scales up must stay within the hardware limits, and crushers that scale change how much is crushed across the column. S1 found that the phase FOV cannot be changed (it reverts to the FOV definition), so this step is not possible unless another interpreter build unlocks it. The UI then cannot scale the 180° select gradient or the crushers through the phase FOV. Before steps 1 and 3, check that the slice thickness and the readout FOV can be changed.
 3. Set the UI readout FOV to 256 mm. The readout should halve (12.23 to 6.12 mT/m), and with a 20 mm readout shift the ADC offset should halve to 5208 Hz.
 
 Pass when each offset follows its scaled gradient. Record every gradient that
@@ -260,7 +270,13 @@ From `_RFD`, record the peak voltage of each pulse and divide by the reference
 voltage of the simulation. Expected, if the interpreter uses the Siemens
 reference-voltage definition (a 1 ms rectangular 180°, 11.74 µT): 0.520 for the
 90° and 1.941 for the 180°, the same for all six versions. At 223.53 V that is
-116 V and 434 V.
+116 V and 434 V; at 250 V (the S1 simulation) it is 130 V and 485 V.
+
+The S1 simulation wrote the RF on two transmit channels with different
+amplitudes, at a reference voltage of 250 V: peak 61 V (90°) and 230 V (180°)
+on channel 0 (`_RFD`), 114 V and 427 V on channel 1 (`_RF2`). Neither channel
+alone gives the ratios above. Before this test, find how the simulator combines
+the channels into B1, or select a single-channel transmit configuration.
 
 Pass within 2 %. A different ratio means the interpreter scales RF amplitude in
 another way, which changes the flip angles on the scanner.
@@ -306,6 +322,7 @@ For each version:
 3. **Minimum UI phase FOV.** Try to set the phase FOV to the column width (5 mm, then 3 mm) with the 128 mm readout FOV. That is 3.9 % and 2.3 % of the readout FOV. Record the smallest phase FOV that the UI accepts, and whether it is limited as a percentage of the readout FOV. The 3 mm version asks for a smaller phase FOV, so it is more likely to be clamped.
 4. If the UI cannot show the column width, record the phase FOV that it uses instead. With NOSCL = 0, the interpreter may scale the y gradients by UI phase FOV ÷ column width. Compute the implied column width along y. Test 7 then measures the width to confirm.
 5. If the phase FOV is clamped, decide on a fix before further tests. Options: a larger phase FOV in the FOV definition and a thickness that matches it; or NOSCL = 1.
+6. S1 found in POET that the phase FOV is locked to the FOV definition (3.9 % and 2.3 %, below the nominal UI minimum of about 6.9 %), so steps 4 and 5 are expected not to apply. Confirm that the scanner UI does the same. Because the value is below the UI minimum, also confirm that it stays at the column width after you save the protocol and after you change the readout FOV.
 
 Pass when each file loads and the FOV and slice thickness shown match its FOV definition, or the clamped value and its effect are known.
 
@@ -404,7 +421,7 @@ S7 gives every gradient that the UI scales, so this test only confirms the
 effect on signal and width.
 
 1. Change the UI slice thickness to twice the column width (10 mm or 6 mm). In the uniform phantom, the signal should about double; an edge scan along z should give about twice the width.
-2. If the UI allows it, change the phase FOV and check the width along y in the same way.
+2. If the UI allows it, change the phase FOV and check the width along y in the same way. In S1 the UI did not allow it.
 3. Change the UI readout FOV from 128 mm to 256 mm. If the interpreter scales Gx, the object in test 8 should appear half as long in pixels.
 
 Pass when the widths and the profile scale follow the UI values. If they do not, the interpreter ignores the FOV definition for scaling: record this.
@@ -434,7 +451,7 @@ Run both widths at 260 Hz/pixel one after the other, with the same phantom, posi
 
 1. **Signal and SNR.** In the uniform phantom, the 3 mm profile should be about 0.36 of the 5 mm profile (ratio of the simulated column areas), with the same noise. Record the measured signal ratio and the SNR of each.
 2. **Measured widths.** Compare the edge-scan FWHM and edge widths from test 7 with the expected values. A 3 mm column whose width is much larger than 3 mm points to clamped phase FOV scaling (test 1) or a gradient amplitude error.
-3. **Minimum UI phase FOV.** Record whether the UI accepts the phase FOV for each width (test 1), and the effect on the measured y width.
+3. **Minimum UI phase FOV.** Record whether the UI accepts the phase FOV for each width (test 1), and the effect on the measured y width. In S1 the UI kept the phase FOV of both widths at the FOV definition.
 4. **Suppression outside the column.** Compare the residual signal from test 6 as a fraction of the in-column signal. The 3 mm column has less signal, so the same leakage is a larger fraction of it.
 5. **Positioning accuracy.** Compare vial and edge positions from tests 9 to 11. An offset of about 1 mm is small for the 5 mm column and large for the 3 mm column.
 6. **Gradient load.** The 3 mm crushers and slice rephaser stay at 20 mT/m for longer (crushers 1.58 ms against 1.11 ms). Compare the results of test 14.
@@ -465,7 +482,7 @@ for example `5mm_bw260`.
 
 | Test | Version | Date | IDEA / interpreter / system configuration | Result | Notes |
 |---|---|---|---|---|---|
-| S1 | | | | | Minimum UI phase FOV: ; time shift: |
+| S1 | All six (step 1); 5mm_bw260 (steps 2–4) | 2026-09-16 | IDEA NXVA60A_336701 (NUMARIS/X build 2023-09-04) / interpreter version not recorded / `021_XR_2Tx_128Rx` | Pass | `.seq` files identical to the output of commit 15aa5d2. Geometry: readout FOV 128 mm; phase FOV 3.9 % and slice 5.0 mm (5 mm versions), 2.3 % and 3.0 mm (3 mm versions). Minimum UI phase FOV: nominally about 6.9 %, but the field is locked: an entered value reverts to 3.9 % or 2.3 %. Preparation: no errors or warnings; peak 19.95 mT/m and 49.9 T/m/s. Waveforms: every gradient plateau within 0.001 % and every lobe area within 0.02 % of the `.seq` file, in all 10 TRs; ADC 512 samples, 7.5 µs dwell, 3840 µs, 256 µs into the readout block. Time shift: none inside the blocks; a 20 µs frequency/phase block after a 1000 µs lead-in, before block 1 only. Frequency 0 for every RF and ADC event; phase 0° (90°, ADC) and 90° (180°). Rotation matrix identity in every block. Reference voltage 250 V; RF on two transmit channels (see S11). |
 | S2 | | | | | 90° / 180° / ADC offset (Hz), case 1: |
 | S3 | | | | | |
 | S4 | | | | | |
