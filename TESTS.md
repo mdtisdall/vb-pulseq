@@ -1,8 +1,9 @@
 # Tests
 
-This file describes each check that CI runs. CI runs `scripts/check` in the Nix
-devShell on every pull request and on every push to `main`. Run the same
-checks locally with:
+This file describes each check that CI runs. CI runs `scripts/check` in the
+`ci` Nix devShell on every pull request and on every push to `main`. The `ci`
+devShell has only the tools that `scripts/check` uses. Run the same checks
+locally with:
 
 ```bash
 nix develop --command scripts/check
