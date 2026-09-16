@@ -1,7 +1,7 @@
 # Plan: readability refactor
 
-Status: phases 0 to 7 are merged, in PRs #26, #27, #29, #30, #31, #32, #33 and #34.
-Phase 8 is not started and needs D4. The deferred phases X1 and X2 need D5 and D6.
+Status: done. Every phase is merged, in PRs #26, #27, #29, #30, #31, #32, #33, #34
+and #35. The deferred phase X1 needs D5. The deferred phase X2 is not planned yet.
 
 This plan implements part 2 ("Simplification and readability") of the code
 review on branch `docs/code-review-report`
@@ -54,7 +54,7 @@ The main agent asks the user these questions (AskUserQuestion) before the phase 
 | D1 | Units: put the unit in the name (`te_s`, `column_width_m`) or in a comment, as `SpinEchoParams` does now? | Phase 4 | The unit in the name, for every field that has one. |
 | D2 | Why does the 180° pulse have a phase offset of π/2? Give the text for the comment. | Phase 4 | The CPMG condition: 90° from the excitation, so a flip-angle or B1 error of the refocusing pulse partly cancels instead of adding phase to the echo. |
 | D3 | Report layout: a package `vb_pulseq/report/` with one module for each card? Must `vb_pulseq.report` still export `_max_envelope`, `_active_samples` and `_PNS_MAX_POINTS` for the tests? | Phase 7 | A package with one module for each card. The tests import the three names from the card module that owns them. |
-| D4 | Tests: split into `tests/physics/` and `tests/tools/`? | Phase 8 | Not answered yet. |
+| D4 | Tests: split into `tests/physics/` and `tests/tools/`? | Phase 8 | Yes. `conftest.py` stays at the top of `tests/`. |
 | D5 | "Result or reason" dataclasses (2.3): change them, or keep them? | Deferred phase X1 | Not answered yet. |
 | D6 | Numbers in the docs (2.1 (i)): remove them from the `spin_echo.py` docstring only, or also generate the test plan tables from the tools? | Phase 4 and deferred phase X2 | Trim the docstring only. Deferred phase X2 stays deferred. |
 
@@ -495,6 +495,10 @@ Tier reason: delete the copied functions and add imports.
 ---
 
 ## Phase 8: tests (`feature/tests-layout`)
+
+Status: done. PR #35, merged on 2026-09-16 as `b85bcf3`. The test count stayed 283, and no source file changed, so the output check did not apply.
+
+Result: Task 8.1 listed all 142 test functions. It found no whole test worth deleting. Only one assertion was repeated: the simulated FWHM against the nominal column width, in five tests. It stays in the dedicated column test and goes from the other four. The residual-phase tests in `physics/test_spin_echo.py` and `tools/test_rf_profiles.py` look alike, but the first checks the design and the second checks four `rf_profiles` metrics. Both stay.
 
 Review item: 2.4 (repeated checks, test layout). Needs D4. Starts after Phases 4 and 7 merge.
 
