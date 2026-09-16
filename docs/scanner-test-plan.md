@@ -1,6 +1,15 @@
 # Scanner test plan: `vb-spin-echo` column spin echo with readout
 
-Status: simulator test S1 passed (2026-09-16). The other tests are not run yet.
+Status (2026-09-16): simulator test S1 passed. S2 cases 0, 1 and 2 passed;
+cases 3 and 4 and the 3 mm repeats are not run yet. The other tests are not
+run yet.
+
+In the IDEA simulator, a UI shift along the table axis (H/F) cannot be tested:
+POET applies it as a table move, not as a shift of the FOV. The simulator tests
+therefore use no UI shift with an H/F component, and a shift along the slice
+axis uses a sagittal orientation, where the slice axis is L/R. It is not known
+yet whether the scanner does the same: scanner test 1 checks it before the
+scanner tests that shift the column.
 
 The sequence has passed only offline checks: the pypulseq timing check, unit
 tests, and Bloch simulations of the pulses. No offline check yet shows how the
@@ -88,17 +97,21 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 
 - Use an IDEA installation for the scanner's software line (XA60) and the same Pulseq interpreter build as the scanner. Select the system configuration of the scanner (Prisma). Record: IDEA version, interpreter version, system configuration, `.seq` file git commit.
 - Load the `.seq` file into the Pulseq interpreter, set the protocol in POET, and simulate with RF phase output (`sim /RFP+`). The S1 simulation used `/RFD+` without `/RFP+` and wrote no `_RFP` file: S2 and S6 need it.
-- Keep these files for each simulation: `_INF`, `_RFD`, `_RFP`, `_GRX`, `_GRY`, `_GRZ`, and `_ADC` and `_NC1` if the simulator writes them. Name each set `<version>_S<test>_<case>`, for example `5mm_bw260_S2_case1`.
+- Keep these files for each simulation: `SimulationProtocol.pro`, `_INF`, `_RFD`, `_RFP`, `_RF2`, `_RP2`, `_GRX`, `_GRY`, `_GRZ`, `_ADC` and `_NC1`. Name each set by test, case and column width, for example `S.2.1-5mm`. The S1 and S2 sets have names of this form.
 - Record the transmitter reference voltage of the simulation (S11). dsv2pulseq uses 223.529 V by default. The S1 simulation used 250 V (`sTXSPEC.asNucleusInfo[0].flReferenceAmplitude` in `SimulationProtocol.pro`).
 - What the files contain:
   - The simulator names each file `SimulationProtocol_<type>.dsv`. The values are compressed: each value is the change from the previous sample, and two equal values in a row are followed by the number of further repeats.
   - `SimulationProtocol.pro` is the protocol. It has the UI geometry (`sSliceArray.asSlice[0]`), the dwell time (`sRXSPEC.alDwellTime[0]`) and the `.seq` file name (`sWipMemBlock.tFree`).
-  - `_INF` lists each event block with the time of each event. Its `Freq/Phase` column gives the frequency and phase of each RF and ADC event. In the Siemens example files the first number is the frequency (Hz); confirm this with S2 case 0 against case 1. The header of each ADC (`adc MeasHeader`) has the MDH fields, including the loop counters, the slice position (`sSD.sSlicePosVec`) and the rotation as a quaternion (`sSD.aflQuaternion`).
-  - `_RFD` and `_RFP` give the RF magnitude (V) and phase (degrees) on a 5 µs raster. With a two-channel transmit system configuration (the S1 simulation used `021_XR_2Tx_128Rx`), `_RFD` is channel 0 and `_RF2` is channel 1. The two channels have different amplitudes.
-  - `_GRX`, `_GRY` and `_GRZ` give the gradients (mT/m) on a 10 µs raster. Confirm that these are physical axes with the sagittal case of S4. In S1 the gradients and the RF were 5 µs earlier than the `.seq` file, which is half of the gradient raster: this comes from how the file is sampled, not from a delay. The ADC had no shift.
+  - `_INF` lists each event block with the time of each event. Its `Freq/Phase` column gives the frequency and phase of each RF and ADC event. The header of each ADC (`adc MeasHeader`) has the MDH fields, including the loop counters, the slice position (`sSD.sSlicePosVec`) and the rotation as a quaternion (`sSD.aflQuaternion`).
+  - `_INF` gives the rotation of each event block as a matrix with rows eP, eR and eS: the physical direction of the logical axes P (the `.seq` x axis, readout), R (the `.seq` y axis, phase encode) and S (the `.seq` z axis, slice). The physical gradients match this matrix (S2 case 2). The ADC header quaternion uses a different convention: transverse gives the identity matrix with quaternion (0.707, 0, 0, 0.707), and sagittal gives quaternion (0.5, 0.5, 0.5, 0.5).
+  - **Where the UI shift goes.** The interpreter does not put the UI shift in `Freq/Phase`: the frequency stays 0 for every event. It puts the shift in the P/R/S column of each frequency/phase event (`[sSRF01zSet]: P/R/S`), on the logical axes, the same for every event of the sequence. The value is 18286.07 for each mm of shift. This agrees with γ × shift in Hz/(mT/m) (γ = 42.576 MHz/T, the pypulseq value) × 2³²/10⁷, which is probably the NCO frequency unit; the files do not document the unit. In S2 cases 1 and 2 (head first supine), the shift was P/R/S = M · (dSag, −dCor, −dTra), with M the `_INF` matrix and dSag, dCor, dTra the UI position in `sSliceArray.asSlice[0].sPosition` of the `.pro` file.
+  - **The simulator does not show the offset frequency.** With a UI shift, `_NC1`, `_RFP`, `_RP2` and every other waveform file are the same, bit for bit, as without the shift. The DSP probably calculates the frequency of each event while it plays, as γ × (gradient on each logical axis × shift on that axis), and the simulator does not model this. The offset of an event is therefore a calculated value: the P/R/S shift of the event × the `.seq` gradient during the event. Only the scanner (test 9) measures it.
+  - `_RFD` and `_RFP` give the RF magnitude (V) and phase (degrees) on a 5 µs raster. With a two-channel transmit system configuration (the S1 simulation used `021_XR_2Tx_128Rx`), `_RFD` is channel 0 and `_RF2` is channel 1. The two channels have different amplitudes. `_RP2` is the phase of channel 1: in S2 it was 130° from channel 0 at all times.
+  - `_RFP` has only the phase of the pulse shape (0° and ±180° where the SLR shape changes sign). The phase of the frequency/phase event (90° for the 180° pulse) is in `_NC1`, the NCO phase, on a 1 µs raster.
+  - `_GRX`, `_GRY` and `_GRZ` give the gradients (mT/m) on a 10 µs raster, on the physical axes: in the sagittal run of S2 case 2, X = −S, Y = R and Z = P, as the `_INF` matrix gives. In S1 the gradients and the RF were 5 µs earlier than the `.seq` file, which is half of the gradient raster: this comes from how the file is sampled, not from a delay. The ADC had no shift.
   - The interpreter starts the sequence after a 1000 µs lead-in, with a 20 µs block that sets the frequency and phase. Block 1 of the `.seq` file starts at 1020 µs, and TR n starts at 1020 µs + n × TR.
-- If a UI shift leaves every `Freq/Phase` value at 0, the interpreter may put the offset in the RF phase instead. Then the slope of `_RFP` during each pulse gives its frequency (Hz = slope in degrees per second ÷ 360), and `_NC1` gives the ADC frequency.
-- Siemens patient-axis conventions can change the sign of an offset. Compare magnitudes and which event gets the offset; S2 case 4 uses a different shift on each axis so that the axis mapping is clear.
+- **No UI shift along H/F in the simulator.** POET in IDEA applies a UI shift along H/F (the table axis) as a table move, not as a shift of the FOV, so the interpreter gets no shift to apply. This may be a behaviour of IDEA only: scanner test 1 checks it on the scanner. For a shift along the slice axis, use a sagittal orientation (slice axis L/R). With the logical axes along the physical axes, one logical axis is always along H/F, so a transverse or sagittal shift can move at most two logical axes. A shift on all three logical axes needs an oblique orientation (S4).
+- Siemens patient-axis conventions can change the sign of an offset. The P/R/S rule above gives the expected sign; S2 cases 3 and 4 check it on the axes that cases 1 and 2 did not.
 - The `.seq` file runs 10 averages at TR 5 s (50 s). If the simulation is too slow, ask for a copy with one average.
 - The IDEA installation may have the gradient coil file (`MP_GPA_*.asc`) of the selected system. If it does, record its file name: it can replace the file from the scanner in the scanner setup below, if the system and software match. The file is Siemens-confidential: do not commit it.
 
@@ -128,10 +141,12 @@ shows whether the 180°, which selects along the phase-encode axis, follows a UI
 shift along that axis.
 
 Expected offsets are γ·G·r, with G the gradient of that event in the `.seq`
-file and r the UI shift along its axis. Unless a test says otherwise, use
-`vb_spin_echo_5mm_bw260.seq`, transverse, readout R>>L, phase-encode A>>P, and
-accept a value within 1 % of the expectation, or below 1 Hz where the
-expectation is 0.
+file and r the UI shift along its logical axis. The simulator does not play
+these offsets (see [Simulator setup](#simulator-setup)): check the P/R/S shift
+in `_INF` against r, and calculate the offset from it. Unless a test says
+otherwise, use `vb_spin_echo_5mm_bw260.seq`, transverse, readout R>>L,
+phase-encode A>>P, and accept a value within 1 % of the expectation, or below
+1 Hz where the expectation is 0.
 
 ### S1. Load, protocol geometry and baseline waveforms
 
@@ -151,21 +166,55 @@ value. The stored value for the 3 mm versions is not confirmed yet: check
 
 ### S2. Translation along each logical axis
 
-Simulate `5mm_bw260` in each case, changing only the position:
+Simulate `5mm_bw260` in each case, changing only the position (and, for cases
+2 and 4b, the orientation). The UI shift is given as the `sPosition` fields of
+the `.pro` file (dSag positive is L, dCor positive is P). The expected P/R/S
+shift is M · (dSag, −dCor, −dTra) in mm (see
+[Simulator setup](#simulator-setup)); `_INF` shows 18286.07 for each mm. The
+offsets are γ × the `.seq` gradient of the event × the shift on its axis. All
+the event gradients are positive in the `.seq` file, so each offset has the
+sign of its shift.
 
-| Case | UI shift | 90° | 180° | ADC |
-|---|---|---|---|---|
-| 0 | none | 0 | 0 | 0 |
-| 1 | A/P 10 mm (phase encode) | 0 | **2000 Hz** | 0 |
-| 2 | H/F 10 mm (slice) | 2000 Hz | 0 | 0 |
-| 3 | R/L 20 mm (readout) | 0 | 0 | 10417 Hz |
-| 4 | R/L 13, A/P 7, H/F 11 mm | 2200 Hz | 1400 Hz | 6771 Hz |
+| Case | Orientation | UI shift | P / R / S shift | 90° | 180° | ADC | Result |
+|---|---|---|---|---|---|---|---|
+| 0 | transverse | none | 0 / 0 / 0 | 0 | 0 | 0 | Pass |
+| 1 | transverse | dCor 10 mm (A/P, phase encode) | 0 / −10 / 0 | 0 | **−2000 Hz** | 0 | Pass |
+| 2 | sagittal | dSag 10 mm (L/R, slice) | 0 / 0 / −10 | −2000 Hz | 0 | 0 | Pass |
+| 3 | transverse | dSag 20 mm (R/L, readout) | +20 / 0 / 0 | 0 | 0 | +10417 Hz | Not run |
+| 4a | transverse | dSag 13, dCor 7 mm | +13 / −7 / 0 | 0 | −1400 Hz | +6771 Hz | Not run |
+| 4b | sagittal | dSag 11, dCor 7 mm | 0 / −7 / −11 | −2200 Hz | −1400 Hz | 0 | Not run |
 
-Repeat cases 1 and 2 with `3mm_bw260`: the RF values become 3333 Hz, because the
-select gradients are 5/3 larger, and the ADC values do not change.
+Changes from the first version of this test, because POET in IDEA applies an
+H/F shift as a table move:
+
+- Case 2 was a transverse H/F shift of 10 mm. It is now a sagittal L/R shift,
+  with a sagittal run at isocenter as its reference. The sagittal matrix is
+  eP = Z, eR = Y, eS = −X, so P/R/S = (−dTra, −dCor, −dSag).
+- Case 4 was one transverse shift of R/L 13, A/P 7, H/F 11 mm, on all three
+  logical axes. A transverse or sagittal shift without H/F moves only two
+  logical axes, so case 4 is now two runs: 4a (P and R) and 4b (R and S). S4
+  case 1 tests a shift on all three logical axes.
+
+Repeat cases 1 and 2 with `3mm_bw260`. The P/R/S shifts do not change. The RF
+offsets become 3333 Hz, because the select gradients are 5/3 larger, and the
+ADC values do not change. Also check `dPhaseFOV` (expected 3.0 mm) in the
+`.pro` file.
 
 Check all 10 averages, including the first block, which also sets the NOPOS,
 NOROT and NOSCL labels.
+
+Pass when, in all 10 TRs:
+
+- every frequency/phase event of the 90°, the 180° and the ADC (`zSet` and
+  `zNeg`), and the `m_GLOBzSet` event of the first block, has the expected
+  P/R/S shift within 1 %, and 0 on the other axes;
+- `Freq/Phase` is unchanged from the unshifted run of the same orientation;
+- the waveform files are unchanged from the unshifted run of the same
+  orientation, and the ADC headers give the UI position.
+
+A shift with the other sign on an axis is a fail: the P/R/S shift and the
+physical gradients would then not agree about where the column is. Record the
+calculated offsets.
 
 **Case 1 decides whether the sequence works as written.** If the 180° gets no
 offset there, the interpreter moves only along the slice normal, the refocused
@@ -173,26 +222,40 @@ slab stays at the phase-encode center, and a shifted column loses its signal.
 Stop and change the design before scanner tests 9 to 11: either put the offsets
 in the file with NOPOS = 1, or use a rotated block for the 180°.
 
+Result for case 1 (2026-09-16): the interpreter puts the shift on R, the axis
+of the 180° select gradient, so the sequence works as written, as far as
+`_INF` shows. The DSP calculates the frequency (see
+[Simulator setup](#simulator-setup)), so scanner test 9 must confirm it.
+
+With the P/R/S rule, the calculated offset of each event is γ × G_physical ×
+r_physical, so the selected slabs and the readout are at the UI position if the
+DSP calculates the frequency as described.
+
 ### S3. Rotation of the gradients
 
 Simulate `5mm_bw260` at isocenter in each orientation: sagittal, coronal,
 single-oblique (T>C 20°), double-oblique (T>C 20° and >S 15°), in-plane 30°,
 and with the phase-encode direction swapped (R>>L).
 
-For each, take the rotation from the quaternion in an ADC header and compare
+For each, take the rotation matrix of the event blocks in `_INF` and compare
 the physical gradients with the rotation applied to the logical gradients of the
-`.seq` file. Check every gradient: the two select gradients, the slice
-rephaser, both crushers, the readout prephaser and the readout.
+`.seq` file. Record the quaternion in an ADC header too: it uses a different
+convention (see [Simulator setup](#simulator-setup)). Check every gradient: the
+two select gradients, the slice rephaser, both crushers, the readout prephaser
+and the readout.
 
 Pass when each physical waveform matches within 1 %, with no change in timing,
 and the rotation is the same in every block.
 
+Result for sagittal (2026-09-16, from the isocenter run of S2 case 2): pass.
+X = −S, Y = R and Z = P, every plateau within 0.001 %.
+
 ### S4. Rotation and translation together
 
-1. Double-oblique (T>C 20° and >S 15°), in-plane 30°, with the case 4 shift of S2. Expected offset of each event: γ·G·(Rᵀr), with R the rotation from the ADC header and r the UI shift in patient coordinates.
+1. Double-oblique (T>C 20° and >S 15°), in-plane 30°, with a UI shift of dSag 13 mm and dCor 7 mm. The shift has no H/F component, because POET in IDEA applies an H/F shift as a table move. The oblique rotation spreads it over P, R and S, so this is the test of a shift on all three logical axes. Expected P/R/S shift: M · (dSag, −dCor, −dTra), with M the matrix in `_INF`. Expected offset of each event: γ × its `.seq` gradient × its P/R/S shift.
 2. Phase-encode direction swapped (R>>L), shifted 10 mm along the new phase-encode direction. The 180° should take the offset, and the ADC should not.
 
-Pass when every offset matches within 1 %.
+Pass when every P/R/S shift and calculated offset matches within 1 %.
 
 ### S5. Timing of the offset events
 
@@ -209,14 +272,21 @@ Pass when the offsets cover the whole event and the gradient is constant within
 
 ### S6. End-to-end simulation of the played waveforms
 
-This checks frequency, phase reference and timing together, without depending
-on how the `Freq/Phase` fields are read. No script does this yet.
+This checks frequency, phase reference and timing together. No script does
+this yet.
 
-1. Take one TR of `_RFD` and `_RFP` (convert to B1 with the reference voltage of S11), the physical gradients, and the ADC frequency and phase.
+The simulator waveforms do not include the offset frequencies (S2), so this
+test cannot take them from `_NC1` or `_RFP`. It must add the offset of each
+event from its P/R/S shift in `_INF` and its gradient. S6 therefore depends on
+the same reading of the P/R/S shift as S2, and is not an independent check of
+the offsets: scanner test 9 is. S6 still checks the phase reference, the timing
+and the column widths from the played waveforms.
+
+1. Take one TR of `_RFD` and `_RFP`, and `_RF2` and `_RP2` for the second channel (convert to B1 with the reference voltage of S11), the physical gradients, the event phases from `_NC1`, and the offset of each event from S2.
 2. Bloch-simulate a grid of positions around the UI position: the plane across the column, and a line along it.
 3. Report the column center and its FWHM on each axis, the position of the echo in the profile, and the echo phase.
 
-Do this for S2 case 0, S2 case 4 and S4 case 1. Pass when the column center is
+Do this for S2 cases 0, 4a and 4b, and S4 case 1. Pass when the column center is
 within 0.1 mm of the UI position, the FWHM matches the unshifted case within
 0.1 mm, the echo stays on sample 257 of 512, and a spin at the UI position
 appears at the center of the profile within 0.1 pixel. Record the echo phase of
@@ -256,6 +326,14 @@ From the ADC headers in `_INF` of the S2 case 0 simulation of each version:
 4. The slice position and quaternion equal the UI values of the case.
 
 Pass when the counters and sample count are as expected and the centre column is recorded.
+
+Result for `5mm_bw260` (2026-09-16, S2 case 0): pass. Ten ADC headers with 512
+samples, `ushAcquisition` 0 to 9 in order, every other counter 0, and
+`ushKSpaceCentreColumn` 256. An 11th header with 0 samples follows the last ADC
+(`aulEvalInfoMask0` 0x1, probably the end of the acquisition). The slice
+position and quaternion follow the UI in cases 1 and 2. The dwell time in the
+header and the other five versions are not checked yet. The item in
+[TODO.md](../TODO.md) stays open: it needs the value in the scanner's raw data.
 
 ### S10. ADC dwell times
 
@@ -301,7 +379,7 @@ uses the logical waveforms.
 | 6. Crushers | Crusher areas as played, including UI scaling (S1, S7) | Residual signal outside the column |
 | 7. Cross-section | Predicted widths from the played waveforms (S6) | Measured widths |
 | 8. Readout profile | Readout amplitude, direction and FOV scaling (S3, S7) | Measured length and edge width |
-| 9. UI translation | Offsets on every axis (S2, S5, S6) | One vial run, to confirm the simulator |
+| 9. UI translation | The shift on each logical axis, not the offset frequencies (S2, S5, S6) | The offset frequencies, which the simulator does not play: the vial runs on each axis |
 | 10. UI rotation | Physical gradients in every orientation (S3) | One oblique vial run |
 | 11. Rotation and shift | Offsets with rotation (S4, S6) | One combined vial run |
 | 12. UI scaling | Every scaled gradient and its offset (S7) | One thickness check on the phantom |
@@ -323,6 +401,7 @@ For each version:
 4. If the UI cannot show the column width, record the phase FOV that it uses instead. With NOSCL = 0, the interpreter may scale the y gradients by UI phase FOV ÷ column width. Compute the implied column width along y. Test 7 then measures the width to confirm.
 5. If the phase FOV is clamped, decide on a fix before further tests. Options: a larger phase FOV in the FOV definition and a thickness that matches it; or NOSCL = 1.
 6. S1 found in POET that the phase FOV is locked to the FOV definition (3.9 % and 2.3 %, below the nominal UI minimum of about 6.9 %), so steps 4 and 5 are expected not to apply. Confirm that the scanner UI does the same. Because the value is below the UI minimum, also confirm that it stays at the column width after you save the protocol and after you change the readout FOV.
+7. **H/F shift.** In a transverse orientation, shift the column 10 mm H/F on the UI. Record whether the scanner shifts the FOV or moves the table. In the IDEA simulator, POET applied this shift as a table move (S2). If the scanner also moves the table, the steps that shift the column along H/F in tests 7, 9, 11 and 12 test the table position, not the interpreter's offsets: change them before those tests, as S2 and S4 did (a sagittal orientation for a slice-axis shift, and shifts without an H/F component).
 
 Pass when each file loads and the FOV and slice thickness shown match its FOV definition, or the clamped value and its effect are known.
 
@@ -483,14 +562,14 @@ for example `5mm_bw260`.
 | Test | Version | Date | IDEA / interpreter / system configuration | Result | Notes |
 |---|---|---|---|---|---|
 | S1 | All six (step 1); 5mm_bw260 (steps 2–4) | 2026-09-16 | IDEA NXVA60A_336701 (NUMARIS/X build 2023-09-04) / interpreter version not recorded / `021_XR_2Tx_128Rx` | Pass | `.seq` files identical to the output of commit 15aa5d2. Geometry: readout FOV 128 mm; phase FOV 3.9 % and slice 5.0 mm (5 mm versions), 2.3 % and 3.0 mm (3 mm versions). Minimum UI phase FOV: nominally about 6.9 %, but the field is locked: an entered value reverts to 3.9 % or 2.3 %. Preparation: no errors or warnings; peak 19.95 mT/m and 49.9 T/m/s. Waveforms: every gradient plateau within 0.001 % and every lobe area within 0.02 % of the `.seq` file, in all 10 TRs; ADC 512 samples, 7.5 µs dwell, 3840 µs, 256 µs into the readout block. Time shift: none inside the blocks; a 20 µs frequency/phase block after a 1000 µs lead-in, before block 1 only. Frequency 0 for every RF and ADC event; phase 0° (90°, ADC) and 90° (180°). Rotation matrix identity in every block. Reference voltage 250 V; RF on two transmit channels (see S11). |
-| S2 | | | | | 90° / 180° / ADC offset (Hz), case 1: |
-| S3 | | | | | |
+| S2 | 5mm_bw260 (cases 0, 1, 2) | 2026-09-16 | As S1 | Cases 0, 1, 2: pass. Cases 3, 4a, 4b and the 3 mm repeats: not run | Case 0 (transverse, isocenter): P/R/S shift 0 on every event; frequency 0 everywhere; `_INF` event rows the same as S1. Case 1 (transverse, dCor 10 mm): P/R/S 0 / −182860.70 / 0 (R −10 mm) on all 61 frequency/phase events; `Freq/Phase` unchanged; every waveform file the same as case 0, bit for bit, including `_NC1`, `_RFP` and `_RP2`. Calculated 90° / 180° / ADC offset (Hz), case 1: 0 / −2000 / 0. Case 2: a transverse H/F shift became a table move in POET, so case 2 used a sagittal orientation: dSag 10 mm gave P/R/S 0 / 0 / −182860.70 (S −10 mm) on every event of the 90°, 180° and ADC and on the first block; waveform files the same as the sagittal isocenter run; calculated offsets −2000 / 0 / 0 Hz. Table position (`lPtabAbsStartPosZ`) 0 in every run. Simulations with `/RFP+` (and `/MDH+` for case 2). |
+| S3 | 5mm_bw260 (sagittal only) | 2026-09-16 | As S1 | Sagittal: pass | From the isocenter run of S2 case 2. `_INF` matrix eP = Z, eR = Y, eS = −X; ADC header quaternion (0.5, 0.5, 0.5, 0.5). Physical gradients X = −S, Y = R, Z = P, every plateau within 0.001 %. Transverse (S1): identity matrix, quaternion (0.707, 0, 0, 0.707). |
 | S4 | | | | | |
 | S5 | | | | | |
 | S6 | | | | | Column center error: ; FWHM: ; echo phase: |
 | S7 | | | | | Gradients that the UI scales: |
 | S8 | | | | | |
-| S9 | | | | | ushKSpaceCentreColumn: |
+| S9 | 5mm_bw260 | 2026-09-16 | As S1 | Pass for 5mm_bw260; other versions not run | From S2 case 0. ushKSpaceCentreColumn: 256. Ten ADC headers, 512 samples, `ushAcquisition` 0 to 9, other counters 0; an 11th header with 0 samples after the last ADC. |
 | S10 | | | | | Dwell times: |
 | S11 | | | | | Reference voltage: ; V/Vref 90° / 180°: |
 | S12 | | | | | |
