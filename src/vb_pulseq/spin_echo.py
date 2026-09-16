@@ -43,17 +43,22 @@ checked on the scanner.
 import argparse
 import math
 from dataclasses import dataclass
+from itertools import accumulate
 from pathlib import Path
+from types import SimpleNamespace
 
 import pypulseq as pp
 from pypulseq.make_sigpy_pulse import sigpy_n_seq
 from pypulseq.sigpy_pulse_opts import SigpyPulseOpts
+
+from vb_pulseq.seq_utils import TIME_TOLERANCE, sample_time
 
 # Label flags that, when 1, make the interpreter ignore the UI FOV position,
 # rotation or scaling.
 UI_POSITIONING_FLAGS = ("NOPOS", "NOROT", "NOSCL")
 
 FAT_SHIFT_PPM = 3.4
+ADC_DELAY_RASTER = 1e-6  # s, the .seq file stores ADC delays in µs
 
 
 def _siemens_3t(max_grad: float, max_slew: float) -> pp.Opts:
@@ -99,20 +104,23 @@ class SpinEchoParams:
 # vb_spin_echo_<name>.seq file for each.
 COLUMN_WIDTHS = {"5mm": 5e-3, "3mm": 3e-3}
 BANDWIDTHS = (100, 260, 400)  # Hz/pixel
-VARIANTS = {
-    f"{width}_bw{bandwidth}": SpinEchoParams(
-        slice_thickness=thickness, bandwidth_per_pixel=bandwidth
-    )
-    for width, thickness in COLUMN_WIDTHS.items()
-    for bandwidth in BANDWIDTHS
-}
-
-# Bandwidths that `vb-spin-echo-bandwidths` prints by default, Hz/pixel.
-TABLE_BANDWIDTHS = (50, 75, 100, 125, 150, 200, 260, 300, 350, 400, 425, 450)
 
 
 def variant_name(params: SpinEchoParams) -> str:
     return f"{params.slice_thickness * 1e3:g}mm_bw{params.bandwidth_per_pixel:g}"
+
+
+VARIANTS = {
+    variant_name(params): params
+    for params in (
+        SpinEchoParams(slice_thickness=thickness, bandwidth_per_pixel=bandwidth)
+        for thickness in COLUMN_WIDTHS.values()
+        for bandwidth in BANDWIDTHS
+    )
+}
+
+# Bandwidths that `vb-spin-echo-bandwidths` prints by default, Hz/pixel.
+TABLE_BANDWIDTHS = (50, 75, 100, 125, 150, 200, 260, 300, 350, 400, 425, 450)
 
 
 def _round_to_raster(t: float, raster: float) -> float:
@@ -120,6 +128,11 @@ def _round_to_raster(t: float, raster: float) -> float:
 
 
 def _ceil_to_raster(t: float, raster: float) -> float:
+    """Smallest multiple of `raster` that is at least `t`.
+
+    `t / raster` is rounded to 6 decimals first, so that a value such as
+    3.0000000001 rasters does not give 4.
+    """
     return math.ceil(round(t / raster, 6)) * raster
 
 
@@ -163,7 +176,38 @@ def _slr_pulse(
     )
 
 
-def _column_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
+@dataclass(frozen=True)
+class ColumnEvents:
+    """Excitation with its select gradient, slice rephaser, refocusing pulse with its
+    select gradient, and crusher."""
+
+    rf_ex: SimpleNamespace
+    gz_ex: SimpleNamespace
+    gz_reph: SimpleNamespace
+    rf_ref: SimpleNamespace
+    gy_ref: SimpleNamespace
+    crusher: SimpleNamespace
+
+
+@dataclass(frozen=True)
+class ReadoutEvents:
+    """Readout gradient, its ADC, and the prephaser that goes before the 180°."""
+
+    gx: SimpleNamespace
+    adc: SimpleNamespace
+    gx_pre: SimpleNamespace
+
+
+@dataclass(frozen=True)
+class EchoTiming:
+    """Echo timing of one TR with no TE fill: the two halves and the TE they allow."""
+
+    first: float  # s, excitation center -> refocusing center
+    second: float  # s, refocusing center -> echo sample
+    shortest_te: float  # s
+
+
+def _column_events(params: SpinEchoParams, system: pp.Opts) -> ColumnEvents:
     """Excitation, slice rephaser, refocusing pulse and crusher. Designs the SLR pulses."""
     # Same duration, time-bandwidth product and thickness for both pulses, so
     # both select gradients have the same amplitude.
@@ -177,11 +221,15 @@ def _column_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
         system=system,
         area=params.crusher_cycles / params.slice_thickness,
     )
-    return rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher
+    return ColumnEvents(
+        rf_ex=rf_ex, gz_ex=gz_ex, gz_reph=gz_reph, rf_ref=rf_ref, gy_ref=gy_ref, crusher=crusher
+    )
 
 
-def _readout_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
-    """Readout gradient, its ADC, and the prephaser that goes before the 180°.
+def _readout_gradient_and_adc(
+    params: SpinEchoParams, system: pp.Opts
+) -> tuple[SimpleNamespace, SimpleNamespace]:
+    """Readout gradient and its ADC, from the readout bandwidth.
 
     The echo (k = 0) is on ADC sample N/2, at the flat-top center to within the
     1 µs raster of the ADC delay.
@@ -196,7 +244,7 @@ def _readout_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
     # The ADC starts half a dwell before it would if centered on the flat top, and
     # its delay is rounded to 1 µs, so the flat top is one dwell and 1 µs longer
     # than the ADC. A flat top on a 2 * gradient raster puts its center on the raster.
-    flat_time = _ceil_to_raster(adc_time + dwell + 1e-6, 2 * system.grad_raster_time)
+    flat_time = _ceil_to_raster(adc_time + dwell + ADC_DELAY_RASTER, 2 * system.grad_raster_time)
     # k-space covered while the ADC samples: readout_matrix / fov_readout.
     amplitude = params.readout_matrix / params.fov_readout / adc_time
     gx = pp.make_trapezoid(
@@ -205,85 +253,114 @@ def _readout_events(params: SpinEchoParams, system: pp.Opts) -> tuple:
     adc = pp.make_adc(
         num_samples=num_samples,
         dwell=dwell,
-        delay=_round_to_raster(gx.rise_time + flat_time / 2 - echo_offset, 1e-6),
+        delay=_round_to_raster(gx.rise_time + flat_time / 2 - echo_offset, ADC_DELAY_RASTER),
         system=system,
     )
+    return gx, adc
+
+
+def _readout_prephaser(
+    gx: SimpleNamespace, adc: SimpleNamespace, system: pp.Opts
+) -> SimpleNamespace:
+    """Readout prephaser gradient."""
     # Same sign as the readout: the 180° inverts it. The area is the readout area
     # up to the echo sample, so k = 0 is exactly on that sample.
-    echo_time = adc.delay + echo_offset
+    echo_time = sample_time(adc, echo_sample(adc.num_samples))
     gx_pre = pp.make_trapezoid(
         channel="x", system=system, area=gx.amplitude * (echo_time - gx.rise_time / 2)
     )
-    return gx, adc, gx_pre
+    return gx_pre
 
 
-def _echo_halves(column: tuple, readout: tuple) -> tuple[float, float]:
-    """Shortest excitation-to-refocusing and refocusing-to-echo-sample times."""
-    rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher = column
-    _, adc, gx_pre = readout
-    ex_center = rf_ex.delay + pp.calc_rf_center(rf_ex)[0]
-    ref_center = rf_ref.delay + pp.calc_rf_center(rf_ref)[0]
-    first = (
-        (pp.calc_duration(rf_ex, gz_ex) - ex_center)
-        + pp.calc_duration(gz_reph, gx_pre)
-        + pp.calc_duration(crusher)
-        + ref_center
+def _readout_events(params: SpinEchoParams, system: pp.Opts) -> ReadoutEvents:
+    """Readout gradient, its ADC, and the prephaser that goes before the 180°."""
+    gx, adc = _readout_gradient_and_adc(params, system)
+    gx_pre = _readout_prephaser(gx, adc, system)
+    return ReadoutEvents(gx=gx, adc=adc, gx_pre=gx_pre)
+
+
+def _tr_blocks(
+    column: ColumnEvents, readout: ReadoutEvents, te_fills: tuple[float, float]
+) -> dict[str, tuple]:
+    """The blocks of one TR in play order, from the excitation to the end of the readout,
+    without the delay that fills the TR.
+
+    `te_fills` are the two delays that set TE: before the refocusing pulse and before
+    the readout. A block of zero duration is not written, so a TE fill of 0 is left out.
+    """
+    fill_before_ref, fill_before_readout = te_fills
+    blocks = {
+        "excitation": (column.rf_ex, column.gz_ex),
+        "rephase_prephase": (column.gz_reph, readout.gx_pre),
+        "te_fill_1": (pp.make_delay(fill_before_ref),),
+        "crusher_before": (column.crusher,),
+        "refocusing": (column.rf_ref, column.gy_ref),
+        "crusher_after": (column.crusher,),
+        "te_fill_2": (pp.make_delay(fill_before_readout),),
+        "readout": (readout.gx, readout.adc),
+    }
+    return {name: events for name, events in blocks.items() if pp.calc_duration(*events) > 0}
+
+
+def _block_starts(blocks: dict[str, tuple]) -> dict[str, float]:
+    """Start time (s) of each block, from the start of the first one."""
+    durations = (pp.calc_duration(*events) for events in blocks.values())
+    return dict(zip(blocks, accumulate(durations, initial=0.0)))
+
+
+def _rf_center(rf: SimpleNamespace) -> float:
+    """Time (s) of the center of `rf` from the start of its block."""
+    return rf.delay + pp.calc_rf_center(rf)[0]
+
+
+def _echo_timing(column: ColumnEvents, readout: ReadoutEvents, system: pp.Opts) -> EchoTiming:
+    """Shortest excitation center -> refocusing center and refocusing center -> echo sample
+    times, from the block start times of a TR with no TE fill, and the shortest TE they
+    allow: twice the longer half, rounded up so that TE/2 stays on the block raster."""
+    blocks = _tr_blocks(column, readout, (0.0, 0.0))
+    starts = _block_starts(blocks)
+    excitation = starts["excitation"] + _rf_center(column.rf_ex)
+    refocusing = starts["refocusing"] + _rf_center(column.rf_ref)
+    echo = starts["readout"] + sample_time(readout.adc, echo_sample(readout.adc.num_samples))
+    first, second = refocusing - excitation, echo - refocusing
+    return EchoTiming(
+        first=first,
+        second=second,
+        shortest_te=_ceil_to_raster(2 * max(first, second), 2 * system.block_duration_raster),
     )
-    second = (
-        (pp.calc_duration(rf_ref, gy_ref) - ref_center)
-        + pp.calc_duration(crusher)
-        + adc.delay
-        + (echo_sample(adc.num_samples) + 0.5) * adc.dwell
-    )
-    return first, second
 
 
-def _shortest_te(column: tuple, readout: tuple, system: pp.Opts) -> float:
-    return _ceil_to_raster(2 * max(_echo_halves(column, readout)), 2 * system.block_duration_raster)
-
-
-def _repetition_blocks(params: SpinEchoParams, system: pp.Opts) -> list[tuple]:
-    """The blocks of one TR, from the excitation to the end of the readout, without the
-    delay that fills the TR. The readout block is last.
+def _repetition_blocks(
+    params: SpinEchoParams, column: ColumnEvents, readout: ReadoutEvents, system: pp.Opts
+) -> dict[str, tuple]:
+    """The blocks of one TR at this TE, without the delay that fills the TR.
 
     Raises ValueError when TE is too short for these settings.
     """
-    column = _column_events(params, system)
-    rf_ex, gz_ex, gz_reph, rf_ref, gy_ref, crusher = column
-    readout = _readout_events(params, system)
-    gx, adc, gx_pre = readout
-
-    # Echo timing: excitation center -> refocusing center -> echo sample,
-    # each interval TE/2.
-    shortest_te = _shortest_te(column, readout, system)
-    if params.te < shortest_te - 1e-9:
+    echo = _echo_timing(column, readout, system)
+    if params.te < echo.shortest_te - TIME_TOLERANCE:
         raise ValueError(
             f"TE {params.te * 1e3:g} ms is too short for these RF, crusher and readout "
-            f"settings; the shortest is {shortest_te * 1e3:g} ms"
+            f"settings; the shortest is {echo.shortest_te * 1e3:g} ms"
         )
-    first, second = _echo_halves(column, readout)
+    # Echo timing: excitation center -> refocusing center -> echo sample, each
+    # interval TE/2. The two fills make up what the blocks themselves are short of.
     raster = system.block_duration_raster
-    delay_before_ref = _round_to_raster(params.te / 2 - first, raster)
-    delay_before_readout = _round_to_raster(params.te / 2 - second, raster)
-
-    blocks = [
-        (rf_ex, gz_ex),
-        (gz_reph, gx_pre),
-        (pp.make_delay(delay_before_ref),) if delay_before_ref > 0 else None,
-        (crusher,),
-        (rf_ref, gy_ref),
-        (crusher,),
-        (pp.make_delay(delay_before_readout),) if delay_before_readout > 0 else None,
-        (gx, adc),
-    ]
-    return [b for b in blocks if b is not None]
+    te_fills = (
+        _round_to_raster(params.te / 2 - echo.first, raster),
+        _round_to_raster(params.te / 2 - echo.second, raster),
+    )
+    return _tr_blocks(column, readout, te_fills)
 
 
 def shortest_tr(params: SpinEchoParams | None = None, system: pp.Opts | None = None) -> float:
     """Shortest TR (s) for these settings: each TR ends with its readout, with no delay."""
     params = params or SpinEchoParams()
     system = system or design_system()
-    duration = sum(pp.calc_duration(*b) for b in _repetition_blocks(params, system))
+    blocks = _repetition_blocks(
+        params, _column_events(params, system), _readout_events(params, system), system
+    )
+    duration = sum(pp.calc_duration(*b) for b in blocks.values())
     return _ceil_to_raster(duration, system.block_duration_raster)
 
 
@@ -294,11 +371,12 @@ def build_sequence(
     system = system or design_system()
     seq = pp.Sequence(system)
 
-    blocks = _repetition_blocks(params, system)
-    _, adc = blocks[-1]
+    column = _column_events(params, system)
+    readout = _readout_events(params, system)
+    blocks = _repetition_blocks(params, column, readout, system)
     raster = system.block_duration_raster
-    repetition_duration = sum(pp.calc_duration(*b) for b in blocks)
-    if params.tr < repetition_duration - 1e-9:
+    repetition_duration = sum(pp.calc_duration(*b) for b in blocks.values())
+    if params.tr < repetition_duration - TIME_TOLERANCE:
         shortest = _ceil_to_raster(repetition_duration, raster)
         raise ValueError(
             f"TR {params.tr * 1e3:g} ms is shorter than one repetition; the shortest is "
@@ -306,17 +384,18 @@ def build_sequence(
         )
     tr_fill = _round_to_raster(params.tr - repetition_duration, raster)
     if tr_fill > 0:
-        blocks.append((pp.make_delay(tr_fill),))
+        blocks["tr_fill"] = (pp.make_delay(tr_fill),)
 
     # Flags persist until set again, so setting them once in the first block
     # covers the whole sequence.
     ui_positioning = [
         pp.make_label(label=flag, type="SET", value=False) for flag in UI_POSITIONING_FLAGS
     ]
+    first_block_key = next(iter(blocks))
     for avg in range(params.num_averages):
-        for i, block in enumerate(blocks):
-            labels = ui_positioning if avg == 0 and i == 0 else []
-            if any(getattr(event, "type", None) == "adc" for event in block):
+        for block_name, block in blocks.items():
+            labels = ui_positioning if avg == 0 and block_name == first_block_key else []
+            if block_name == "readout":
                 # Labels in a block apply before its ADC.
                 labels = [*labels, pp.make_label(label="AVG", type="SET", value=avg)]
             seq.add_block(*block, *labels)
@@ -330,7 +409,7 @@ def build_sequence(
     seq.set_definition("TR", params.tr)
     seq.set_definition("SliceThickness", params.slice_thickness)
     seq.set_definition("ReadoutOversamplingFactor", params.readout_oversampling)
-    seq.set_definition("BandwidthPerPixel", 1 / (adc.num_samples * adc.dwell))
+    seq.set_definition("BandwidthPerPixel", 1 / (readout.adc.num_samples * readout.adc.dwell))
     return seq
 
 
@@ -354,7 +433,7 @@ def bandwidth_table(bandwidths=TABLE_BANDWIDTHS, system: pp.Opts | None = None) 
         except ValueError as err:
             rows.append({"requested": requested, "error": str(err)})
             continue
-        gx, adc, _ = readout
+        adc = readout.adc
         bandwidth = 1 / (adc.num_samples * adc.dwell)
         rows.append(
             {
@@ -362,9 +441,9 @@ def bandwidth_table(bandwidths=TABLE_BANDWIDTHS, system: pp.Opts | None = None) 
                 "bandwidth_per_pixel": bandwidth,  # Hz
                 "dwell": adc.dwell,  # s
                 "adc_time": adc.num_samples * adc.dwell,  # s
-                "readout_gradient": gx.amplitude,  # Hz/m
+                "readout_gradient": readout.gx.amplitude,  # Hz/m
                 "shortest_te": {  # s
-                    width: _shortest_te(column, readout, system)
+                    width: _echo_timing(column, readout, system).shortest_te
                     for width, column in columns.items()
                 },
                 "fat_shift_pixels": fat_shift_hz / bandwidth,
@@ -402,7 +481,7 @@ def bandwidths_main(argv: list[str] | None = None) -> None:
         if "error" in row:
             print(f"{row['requested']:>9g}  readout gradient exceeds the system limit")
             continue
-        fits = [w for w in widths if te >= row["shortest_te"][w] - 1e-9]
+        fits = [w for w in widths if te >= row["shortest_te"][w] - TIME_TOLERANCE]
         fits_text = "all" if len(fits) == len(widths) else (", ".join(fits) or "none")
         print(
             f"{row['bandwidth_per_pixel']:>9.0f} {row['dwell'] * 1e6:>9.2f} "
