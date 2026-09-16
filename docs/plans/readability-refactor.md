@@ -39,6 +39,8 @@ Base: `origin/main` at `7f29eb7`.
 9. If the output check finds a difference, stop. Explain the difference or correct it before the PR.
 10. Show the commit message to the user and wait for approval before `git commit`.
 11. `ruff format` also formats Python code blocks in Markdown files. Format code blocks in documents before the check.
+12. Give each sub-agent its own scratch directory, `<scratchpad>/<phase>/agent/`. Tell it to write nothing outside that directory and the worktree. In Phase 2 a sub-agent used the phase scratch directory for its own comparison and deleted the reference outputs of the output check.
+13. Do not let a sub-agent run `scripts/refactor-outputs`. Two runs at the same time interfere. The main agent runs it.
 
 ## Decisions to make before the work starts
 
@@ -145,7 +147,7 @@ Do not run two output checks at the same time on the same baseline worktree. The
 
 ## Phase 1: shared helpers (`feature/seq-utils`)
 
-Status: PR #27, opened on 2026-09-15. `scripts/check` passes (278 tests) and the output check is identical to `7badd4d`.
+Status: done. PR #27, merged on 2026-09-15 as `88e9553`. The output check was identical to `7badd4d`.
 
 Review items: 2.3 (block walk, `GAMMA`, `_hold_samples`, `SliceThickness` lookup, `moments.pathway` docstring), and the tolerance and sample-time helpers from 2.1 (d) and (e).
 
@@ -226,6 +228,8 @@ Tier reason: two small replacements.
 
 ## Phase 2: one literal TR in `spin_echo.py` (`feature/spin-echo-one-tr`)
 
+Status: done. PR #29, merged on 2026-09-15 as `d1a0604`. The output check was identical to `88e9553`.
+
 Review items: 2.1 (a), (b), (c), (d), (e), (g). Test item: the hard-coded block numbers in 2.4.
 
 ### Task 2.1: event dataclasses and one TR (T3, G1)
@@ -283,6 +287,8 @@ Note: step 6 is a small design change. If the T1 result is not clean, the main a
 
 ## Phase 3: bandwidth module (`feature/bandwidths-module`)
 
+Status: done. PR #30, merged on 2026-09-15 as `188ec06`. The output check was identical to `d1a0604`.
+
 Review item: 2.1 (h).
 
 ### Task 3.1: move the bandwidth table (T2, G1)
@@ -291,11 +297,12 @@ Owns: `src/vb_pulseq/bandwidths.py` (new), `src/vb_pulseq/spin_echo.py`, `tests/
 
 Tier reason: a code move, but the moved code uses the new event dataclasses from Phase 2. The imports need some judgment.
 
-1. Move `TABLE_BANDWIDTHS`, `FAT_SHIFT_PPM`, `bandwidth_table` and `bandwidths_main` to `bandwidths.py`.
-2. Move `test_bandwidth_table_limits`, `test_shortest_te_from_table_builds_and_one_step_shorter_does_not` and `test_bandwidths_main_prints_table` to `tests/test_bandwidths.py`. Do not change an assertion.
-3. In `pyproject.toml`, change the script to `vb-spin-echo-bandwidths = "vb_pulseq.bandwidths:main"`.
-4. Change the text "`vb-spin-echo-bandwidths` prints ..." in the `spin_echo.py` docstring so that it names the new module.
-5. Run `uv run pytest -q tests/test_bandwidths.py tests/test_spin_echo.py`.
+1. Move `TABLE_BANDWIDTHS`, `FAT_SHIFT_PPM`, `bandwidth_table` and `bandwidths_main` (renamed to `main`) to `bandwidths.py`.
+2. `bandwidth_table` uses `_column_events`, `_readout_events` and `_echo_timing`. Make the three public in `spin_echo.py` (`column_events`, `readout_events`, `echo_timing`), so that one module does not import the private names of another.
+3. Move `test_bandwidth_table_limits`, `test_shortest_te_from_table_builds_and_one_step_shorter_does_not` and `test_bandwidths_main_prints_table` to `tests/test_bandwidths.py`. Do not change an assertion.
+4. In `pyproject.toml`, change the script to `vb-spin-echo-bandwidths = "vb_pulseq.bandwidths:main"`.
+5. Change the text "`vb-spin-echo-bandwidths` prints ..." in the `spin_echo.py` docstring so that it names the new module.
+6. Run `uv run pytest -q` and check that the test count stays 278.
 
 ### Task 3.2: sync the entry point (M, after Task 3.1)
 
