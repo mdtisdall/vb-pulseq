@@ -2009,9 +2009,9 @@ the hardware name, the peak and the peak time.
 
 `seq-report` writes one HTML file with these cards, in this order: timing
 check, RF exposure, sequence diagram, gradient spectrum, PNS prediction, RF
-pulse profiles, column cross-section, definitions and block table. The page
-has a JSON copy of its data in a script element, which the page's script
-reads to draw the charts.
+pulse profiles, column cross-section, coherence pathways, definitions and
+block table. The page has a JSON copy of its data in a script element, which
+the page's script reads to draw the charts.
 
 Most tests use the default vb-spin-echo (5 mm, 260 Hz/pixel) with one TR, so
 that the PNS prediction is fast. The tests at the end of this section use the
@@ -2242,13 +2242,14 @@ must be more than 0 and at most 1.
 
 **Checks:** The report has the column cross-section card with its tables,
 rows and map elements, the column in the JSON data, and the card between the
-pulse profiles card and the definitions.
+pulse profiles card and the coherence pathways card.
 
 **How:** The test writes the report and cuts out the text from the card to
-the "Definitions" title. In that text, it checks for the title, the headers of
-the two tables, the rows "Signal fraction inside W × W", "Signal at the
-center" and "Simulated area (mm)", and the canvas, axes and tooltip elements.
-It checks that the JSON column data has no reason. It checks the card order.
+the coherence pathways card. In that text, it checks for the title, the
+headers of the two tables, the rows "Signal fraction inside W × W", "Signal at
+the center" and "Simulated area (mm)", and the canvas, axes and tooltip
+elements. It checks that the JSON column data has no reason. It checks the
+card order.
 
 **Assumptions:**
 
@@ -2293,10 +2294,10 @@ synthetic width. For both, it checks that the reason is `None`, the readout
 axis is x, the echo is found, the echo sample is at sample 32, and Δk is
 the readout amplitude times the dwell time. The units must be Δk on x and
 cycles/W on y and z, and the pathways must be "echo", "not refocused" and
-"refocusing FID 1", in that order. At the echo sample, the echo's x moment
-must be 0, and the "refocusing FID 1" and "not refocused" x moments must
-match values calculated from `readout()` (0 for both, with the prephaser
-after). "not refocused" must have 6 cycles on y. The echo's smallest
+"refocusing FID 1", in that order. At the echo sample, the echo moment must
+be exactly 0 on each axis, because the data gives rounding noise as 0. The
+"refocusing FID 1" and "not refocused" x moments must match values
+calculated from `readout()` (0 for both, with the prephaser after). "not refocused" must have 6 cycles on y. The echo's smallest
 |x moment| must be at sample 32. There must be one lane for each pathway,
 each with 64 points in its first segment and 0 among its ticks.
 
@@ -2326,13 +2327,14 @@ and that its start block is block 1.
 #### `test_pathway_data_without_slice_thickness_definition`
 
 **Checks:** Without a SliceThickness definition, the pathway data has no
-width, uses 1/m for y and z, and gives "not refocused" its crusher moment
-in 1/m.
+width, uses 1/m for y and z, gives "not refocused" its crusher moment in
+1/m, and the card HTML says that the other axes are in 1/m.
 
 **How:** The test builds the default spin echo with no definitions. It
 checks that `width_mm` is `None`, that the units are Δk on x and 1/m on y
 and z, and that "not refocused" has 6 / WIDTH on y, within a relative
-tolerance.
+tolerance. It checks that the text "The other axes are in 1/m" is in the
+card HTML that `_pathways_html` builds from the data.
 
 **Assumptions:** None.
 
@@ -2366,6 +2368,33 @@ checks that `num_differ` is 0.
 
 - Adding each block of one sequence to another reproduces the same block
   events, so the copied ADC is the same as the original.
+
+#### `test_report_has_pathways_card`
+
+**Checks:** The report has the coherence pathways card with its title, table
+headers, one row for each of the three pathways, and the chart elements, the
+pathway data in the JSON with no reason and three lanes, and the card between
+the column cross-section card and the definitions.
+
+**How:** The test writes the report and cuts out the text from the card to
+the "Definitions" title. In that text, it checks for the title, the headers
+"Pathway", "Start block" and "Inversion blocks", a cell for each of "echo",
+"not refocused" and "refocusing FID 1", and the chart, diagram and tooltip
+elements. It checks that the JSON pathway data has no reason and three lanes.
+It checks the card order.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_report_without_adc_has_no_pathways_chart`
+
+**Checks:** For a sequence without an ADC, the report says that there are no
+coherence pathways and has no pathways chart.
+
+**How:** The test makes a sequence with one block pulse and no ADC, writes
+the report, and checks for the note "No coherence pathways: no ADC." and
+that there is no pathways diagram element.
+
+**Assumptions:** None.
 
 #### `test_spectrum_data_for_spin_echo`
 
@@ -2646,19 +2675,20 @@ markup with the id HTML-escaped in `data-zoom-for`.
 
 **Checks:** The report has the zoom button group directly before each line
 chart's `<svg>` element (the sequence diagram, the gradient spectrum, the
-PNS chart and each RF pulse profile), the zoom and pan help text once in each
-of those charts' cards, and no zoom controls in the column cross-section card.
+PNS chart, each RF pulse profile and the coherence pathways chart), the zoom
+and pan help text once in each of those charts' cards, and no zoom controls
+in the column cross-section card.
 
 **How:** The test writes the report. For the SVG id "diagram",
-"spectrum-diagram", "pns-diagram" and each "pulse-diagram-*" id that the
-page has, it checks that the markup from `_zoom_controls` for that id
-appears exactly once in the page, and that the `<div class="chart">`
-element with that `<svg>` comes right after it. It checks that the column
-cross-section card's text has no `data-zoom-for`. It checks that the text
-"Click the chart to mark the centre for the zoom buttons. Drag across the
-chart to zoom to that range. Hold Shift and drag, or scroll sideways, to pan."
-is exactly once in each of the sequence diagram, gradient spectrum, PNS and RF
-pulse profiles cards.
+"spectrum-diagram", "pns-diagram", each "pulse-diagram-*" id that the page
+has, and "pathways-diagram", it checks that the markup from `_zoom_controls`
+for that id appears exactly once in the page, and that the `<div
+class="chart">` element with that `<svg>` comes right after it. It checks
+that the column cross-section card's text has no `data-zoom-for`. It checks
+that the text "Click the chart to mark the centre for the zoom buttons. Drag
+across the chart to zoom to that range. Hold Shift and drag, or scroll
+sideways, to pan." is exactly once in each of the sequence diagram, gradient
+spectrum, PNS, RF pulse profiles and coherence pathways cards.
 
 **Assumptions:** None beyond the file's assumptions.
 

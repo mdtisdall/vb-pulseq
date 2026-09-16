@@ -22,7 +22,7 @@ from synthetic import (
 
 from vb_pulseq import column, pns, report, spin_echo
 from vb_pulseq.report import markup, pns_card
-from vb_pulseq.report.pathways_card import pathway_data
+from vb_pulseq.report.pathways_card import _pathways_html, pathway_data
 
 ONE_TR = spin_echo.SpinEchoParams(num_averages=1)
 
@@ -300,7 +300,7 @@ def test_report_has_column_cross_section_card(default_seq, tmp_path):
 
     assert 'id="column-cross-section"' in page
     # The pulse profiles table has some of the same headers, so check inside this card only.
-    card = page[page.index('id="column-cross-section"') : page.index("<h2>Definitions</h2>")]
+    card = page[page.index('id="column-cross-section"') : page.index('id="pathways"')]
     assert "<h2>Column cross-section</h2>" in card
     for header in ("Axis", "Pulse", "Blocks", "W (mm)", "FWHM (mm)", "Edge 10–90% (mm)"):
         assert f"<th>{header}</th>" in card
@@ -320,7 +320,7 @@ def test_report_has_column_cross_section_card(default_seq, tmp_path):
     assert data["column"]["reason"] is None
 
     assert page.index('id="pulse-profiles"') < page.index('id="column-cross-section"')
-    assert page.index('id="column-cross-section"') < page.index("<h2>Definitions</h2>")
+    assert page.index('id="column-cross-section"') < page.index('id="pathways"')
 
 
 def test_column_data_no_slice_thickness_definition(tmp_path):
@@ -393,7 +393,8 @@ def test_pathway_data_follows_the_prephaser_position(position):
     ]
 
     by_name = {p["name"]: p for p in data["pathways"]}
-    assert by_name["echo"]["at_echo"]["x"] == pytest.approx(0, abs=1e-3)
+    # Rounding noise in the moments is given as exactly 0.
+    assert by_name["echo"]["at_echo"] == {"x": 0, "y": 0, "z": 0}
     expected_fid1_x = {"before": balance / delta_k, "after": 0}[position]
     assert by_name["refocusing FID 1"]["at_echo"]["x"] == pytest.approx(expected_fid1_x, abs=1e-2)
     expected_not_refocused_x = {"before": 2 * balance / delta_k, "after": 0}[position]
@@ -430,6 +431,7 @@ def test_pathway_data_without_slice_thickness_definition():
     assert data["units"] == {"x": "Δk", "y": "1/m", "z": "1/m"}
     by_name = {p["name"]: p for p in data["pathways"]}
     assert by_name["not refocused"]["at_echo"]["y"] == pytest.approx(6 / WIDTH, rel=1e-3)
+    assert "The other axes are in 1/m" in _pathways_html(data)
 
 
 def _sequence_with_no_adc():
@@ -484,6 +486,48 @@ def test_pathway_data_counts_adcs_that_differ():
     same = pathway_data(two_spin_echoes(1.0))
     assert same["num_adcs"] == 2
     assert same["num_differ"] == 0
+
+
+def test_report_has_pathways_card(default_seq, tmp_path):
+    out = tmp_path / "se.report.html"
+    report.write_report(default_seq, out, title="vb-spin-echo")
+    page = out.read_text()
+
+    assert 'id="pathways"' in page
+    card = page[page.index('id="pathways"') : page.index("<h2>Definitions</h2>")]
+    assert "<h2>Coherence pathways</h2>" in card
+    for header in ("Pathway", "Start block", "Inversion blocks"):
+        assert f"<th>{header}</th>" in card
+    for name in ("echo", "not refocused", "refocusing FID 1"):
+        assert f"<td>{name}</td>" in card
+    assert 'id="pathways-chart"' in card
+    assert 'id="pathways-diagram"' in card
+    assert 'id="pathways-tip"' in card
+
+    payload = re.search(
+        r'<script type="application/json" id="seq-data">(.*?)</script>', page, re.DOTALL
+    )
+    data = json.loads(payload.group(1))
+    assert data["pathways"]["reason"] is None
+    assert len(data["pathways"]["lanes"]) == 3
+
+    assert page.index('id="column-cross-section"') < page.index('id="pathways"')
+    assert page.index('id="pathways"') < page.index("<h2>Definitions</h2>")
+
+
+def test_report_without_adc_has_no_pathways_chart(tmp_path):
+    system = spin_echo.prisma_system()
+    seq = pp.Sequence(system)
+    rf = pp.make_block_pulse(
+        flip_angle=math.pi / 2, duration=1e-3, delay=system.rf_dead_time, system=system
+    )
+    seq.add_block(rf)
+
+    out = tmp_path / "no_adc_pathways.report.html"
+    report.write_report(seq, out, title="no adc")
+    page = out.read_text()
+    assert '<p class="muted">No coherence pathways: no ADC.</p>' in page
+    assert 'id="pathways-diagram"' not in page
 
 
 def test_spectrum_data_for_spin_echo(default_seq):
@@ -759,7 +803,7 @@ def test_report_has_zoom_controls_on_each_line_chart(default_seq, tmp_path):
 
     pulse_svg_ids = re.findall(r'id="(pulse-diagram-\d+)"', page)
     assert pulse_svg_ids  # the fixture has RF pulses with lanes
-    svg_ids = ["diagram", "spectrum-diagram", "pns-diagram", *pulse_svg_ids]
+    svg_ids = ["diagram", "spectrum-diagram", "pns-diagram", *pulse_svg_ids, "pathways-diagram"]
 
     for svg_id in svg_ids:
         controls = markup._zoom_controls(svg_id)
@@ -779,7 +823,8 @@ def test_report_has_zoom_controls_on_each_line_chart(default_seq, tmp_path):
     spectrum_card = page[page.index('id="gradient-spectrum"') : page.index('id="pns"')]
     pns_card_html = page[page.index('id="pns"') : page.index('id="pulse-profiles"')]
     pulses_card = page[page.index('id="pulse-profiles"') : page.index('id="column-cross-section"')]
-    for card in (diagram_card, spectrum_card, pns_card_html, pulses_card):
+    pathways_card = page[page.index('id="pathways"') : page.index("<h2>Definitions</h2>")]
+    for card in (diagram_card, spectrum_card, pns_card_html, pulses_card, pathways_card):
         assert card.count(_ZOOM_HELP_SENTENCE) == 1
 
 
