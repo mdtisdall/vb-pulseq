@@ -225,6 +225,49 @@ def test_slice_rephaser_leaves_little_residual_phase(seq, params):
     assert residual < 0.2, f"{residual:.3f} rad"
 
 
+def _effective_center(signal, dt, gradient, width):
+    """Effective center (s from the pulse start) of a refocusing pulse, from a Bloch
+    simulation along its select gradient.
+
+    The echo of a crushed spin echo is beta^2 times the conjugated Mxy before the
+    pulse. A pulse that acts at time tc of its duration T, with the gradient on
+    throughout, gives beta^2 the phase 2*pi*gradient*x*(T - 2*tc), plus the phase of
+    the rotation itself. A fit over the passband (|x| <= 0.4 * width) gives the slope.
+    """
+    x = np.linspace(-0.4, 0.4, 161) * width
+    _, b = cayley_klein(signal, dt, gradient, x)
+    slope = np.polyfit(x, np.unwrap(np.angle(b**2)), 1)[0]
+    return (len(signal) * dt - slope / (2 * np.pi * gradient)) / 2
+
+
+def _refocusing_block(seq):
+    return next(b for b in _blocks(seq) if b.rf is not None and b.rf.use == "refocusing")
+
+
+def test_refocusing_pulse_acts_at_its_center(seq, params):
+    # The echo timing (TE/2 each side) and the moments use pp.calc_rf_center, which
+    # is half the duration for a sigpy pulse. An offset of 10 µs would leave about
+    # 0.13 rad of echo phase across the column (2*pi * bandwidth * 2 * offset).
+    block = _refocusing_block(seq)
+    rf = block.rf
+    dt = rf.t[1] - rf.t[0]
+    assert rf.delay == pytest.approx(block.gy.delay + block.gy.rise_time)  # gradient flat
+    assert len(rf.signal) * dt == pytest.approx(params.rf_duration_s)
+    center = _effective_center(rf.signal, dt, block.gy.amplitude, params.column_width_m)
+    assert center == pytest.approx(pp.calc_rf_center(rf)[0], abs=10e-6)
+
+
+def test_effective_center_finds_a_shifted_pulse():
+    params = se.SpinEchoParams()
+    column = se.column_events(params, se.design_system())
+    rf, gradient = column.rf_ref, column.gy_ref.amplitude
+    dt = rf.t[1] - rf.t[0]
+    center = _effective_center(rf.signal, dt, gradient, params.column_width_m)
+    padded = np.concatenate([np.zeros(300), rf.signal])
+    shifted = _effective_center(padded, dt, gradient, params.column_width_m)
+    assert shifted - center == pytest.approx(300 * dt, abs=1e-6)
+
+
 def test_crushers_are_on_the_refocusing_axis(seq, params):
     blocks = _blocks(seq)
     pos = next(i for i, b in enumerate(blocks) if b.rf is not None and b.rf.use == "refocusing")
