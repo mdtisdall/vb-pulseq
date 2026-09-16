@@ -225,46 +225,61 @@ def test_slice_rephaser_leaves_little_residual_phase(seq, params):
     assert residual < 0.2, f"{residual:.3f} rad"
 
 
-def _effective_center(signal, dt, gradient, width):
-    """Effective center (s from the pulse start) of a refocusing pulse, from a Bloch
-    simulation along its select gradient.
+def _effective_center(signal, dt, gradient, width, use):
+    """Effective center (s from the pulse start) of an excitation or refocusing pulse,
+    from a Bloch simulation along its select gradient.
 
+    A pulse that acts at time tc of its duration T, with the gradient on throughout,
+    gives the excitation Mxy = 2 conj(alpha) beta the phase 2*pi*gradient*x*(T - tc).
     The echo of a crushed spin echo is beta^2 times the conjugated Mxy before the
-    pulse. A pulse that acts at time tc of its duration T, with the gradient on
-    throughout, gives beta^2 the phase 2*pi*gradient*x*(T - 2*tc), plus the phase of
+    pulse, and beta^2 gets the phase 2*pi*gradient*x*(T - 2*tc). Both add the phase of
     the rotation itself. A fit over the passband (|x| <= 0.4 * width) gives the slope.
     """
     x = np.linspace(-0.4, 0.4, 161) * width
-    _, b = cayley_klein(signal, dt, gradient, x)
-    slope = np.polyfit(x, np.unwrap(np.angle(b**2)), 1)[0]
-    return (len(signal) * dt - slope / (2 * np.pi * gradient)) / 2
+    a, b = cayley_klein(signal, dt, gradient, x)
+    phased, times = {"excitation": (magnetization(a, b)[0], 1), "refocusing": (b**2, 2)}[use]
+    slope = np.polyfit(x, np.unwrap(np.angle(phased)), 1)[0]
+    return (len(signal) * dt - slope / (2 * np.pi * gradient)) / times
 
 
-def _refocusing_block(seq):
-    return next(b for b in _blocks(seq) if b.rf is not None and b.rf.use == "refocusing")
+def _pulse_block(seq, use):
+    """The first block with an RF pulse of this use, and its select gradient."""
+    block = next(b for b in _blocks(seq) if b.rf is not None and b.rf.use == use)
+    return block, block.gz if use == "excitation" else block.gy
 
 
-def test_refocusing_pulse_acts_at_its_center(seq, params):
+# An excitation offset moves the echo by the offset, a refocusing offset by twice it.
+# Each limit leaves at most about 0.13 rad of echo phase across the column
+# (2*pi * bandwidth * echo shift).
+CENTER_TOLERANCE_S = {"excitation": 20e-6, "refocusing": 10e-6}
+
+
+@pytest.mark.parametrize("use", sorted(CENTER_TOLERANCE_S))
+def test_pulse_acts_at_its_center(seq, params, use):
     # The echo timing (TE/2 each side) and the moments use pp.calc_rf_center, which
-    # is half the duration for a sigpy pulse. An offset of 10 µs would leave about
-    # 0.13 rad of echo phase across the column (2*pi * bandwidth * 2 * offset).
-    block = _refocusing_block(seq)
+    # is half the duration for a sigpy pulse. The excitation rephaser test checks the
+    # rephaser area, not this center.
+    block, gradient = _pulse_block(seq, use)
     rf = block.rf
     dt = rf.t[1] - rf.t[0]
-    assert rf.delay == pytest.approx(block.gy.delay + block.gy.rise_time)  # gradient flat
+    assert rf.delay == pytest.approx(gradient.delay + gradient.rise_time)  # gradient flat
     assert len(rf.signal) * dt == pytest.approx(params.rf_duration_s)
-    center = _effective_center(rf.signal, dt, block.gy.amplitude, params.column_width_m)
-    assert center == pytest.approx(pp.calc_rf_center(rf)[0], abs=10e-6)
+    center = _effective_center(rf.signal, dt, gradient.amplitude, params.column_width_m, use)
+    assert center == pytest.approx(pp.calc_rf_center(rf)[0], abs=CENTER_TOLERANCE_S[use])
 
 
-def test_effective_center_finds_a_shifted_pulse():
+@pytest.mark.parametrize(
+    "use, rf_name, gradient_name",
+    [("excitation", "rf_ex", "gz_ex"), ("refocusing", "rf_ref", "gy_ref")],
+)
+def test_effective_center_finds_a_shifted_pulse(use, rf_name, gradient_name):
     params = se.SpinEchoParams()
     column = se.column_events(params, se.design_system())
-    rf, gradient = column.rf_ref, column.gy_ref.amplitude
+    rf, gradient = getattr(column, rf_name), getattr(column, gradient_name).amplitude
     dt = rf.t[1] - rf.t[0]
-    center = _effective_center(rf.signal, dt, gradient, params.column_width_m)
+    center = _effective_center(rf.signal, dt, gradient, params.column_width_m, use)
     padded = np.concatenate([np.zeros(300), rf.signal])
-    shifted = _effective_center(padded, dt, gradient, params.column_width_m)
+    shifted = _effective_center(padded, dt, gradient, params.column_width_m, use)
     assert shifted - center == pytest.approx(300 * dt, abs=1e-6)
 
 
