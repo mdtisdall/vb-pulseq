@@ -3,14 +3,17 @@ import math
 import numpy as np
 import pypulseq as pp
 import pytest
+from synthetic import (
+    CENTER,
+    DWELL,
+    SYSTEM,
+    WIDTH,
+    block_pulse,
+    readout,
+    spin_echo_sequence,
+)
 
 from vb_pulseq import moments, spin_echo
-
-SYSTEM = spin_echo.design_system()
-NUM_SAMPLES = 64
-CENTER = NUM_SAMPLES // 2
-DWELL = 20e-6  # s
-WIDTH = 5e-3  # m, for crusher areas in cycles across the width
 
 
 def test_cumulative_area_of_a_trapezoid():
@@ -30,30 +33,10 @@ def test_zero_crossing(values, expected):
     assert moments.zero_crossing(values) == expected
 
 
-def _block_pulse(use: str, flip: float):
-    return pp.make_block_pulse(
-        flip_angle=flip, duration=1e-3, delay=SYSTEM.rf_dead_time, system=SYSTEM, use=use
-    )
-
-
-def _readout():
-    """Readout gradient, its ADC with sample CENTER at the flat-top center, and the
-    readout area from the block start to that sample."""
-    gx = pp.make_trapezoid(channel="x", flat_time=1.4e-3, flat_area=1000, system=SYSTEM)
-    echo_offset = (CENTER + 0.5) * DWELL
-    adc = pp.make_adc(
-        num_samples=NUM_SAMPLES,
-        dwell=DWELL,
-        delay=round((gx.rise_time + gx.flat_time / 2 - echo_offset) * 1e6) * 1e-6,
-        system=SYSTEM,
-    )
-    return gx, adc, gx.amplitude * (adc.delay + echo_offset - gx.rise_time / 2)
-
-
 def test_gradient_echo():
-    gx, adc, balance = _readout()
+    gx, adc, balance = readout()
     seq = pp.Sequence(SYSTEM)
-    seq.add_block(_block_pulse("excitation", math.pi / 2))
+    seq.add_block(block_pulse("excitation", math.pi / 2))
     seq.add_block(pp.make_trapezoid(channel="x", area=-balance, system=SYSTEM))
     seq.add_block(gx, adc)
 
@@ -80,7 +63,7 @@ def test_moment_starts_at_the_rf_center():
         return_gz=True,
         use="excitation",
     )
-    _, adc, _ = _readout()
+    _, adc, _ = readout()
     seq = pp.Sequence(SYSTEM)
     seq.add_block(rf, gz)
     seq.add_block(gz_reph)
@@ -91,22 +74,8 @@ def test_moment_starts_at_the_rf_center():
     assert m.pathways["echo"].at_adc_start[2] == pytest.approx(0, abs=1e-3)
 
 
-def _spin_echo(crusher_2_cycles: float = 3.0, prephaser_fraction: float = 1.0) -> pp.Sequence:
-    """90°, readout prephaser, crusher (3 cycles across WIDTH), 180°, second crusher,
-    readout. Block pulses, so no select gradients."""
-    gx, adc, balance = _readout()
-    seq = pp.Sequence(SYSTEM)
-    seq.add_block(_block_pulse("excitation", math.pi / 2))
-    seq.add_block(pp.make_trapezoid(channel="x", area=prephaser_fraction * balance, system=SYSTEM))
-    seq.add_block(pp.make_trapezoid(channel="y", area=3 / WIDTH, system=SYSTEM))
-    seq.add_block(_block_pulse("refocusing", math.pi))
-    seq.add_block(pp.make_trapezoid(channel="y", area=crusher_2_cycles / WIDTH, system=SYSTEM))
-    seq.add_block(gx, adc)
-    return seq
-
-
 def test_balanced_spin_echo():
-    (m,) = moments.adc_moments(_spin_echo())
+    (m,) = moments.adc_moments(spin_echo_sequence())
     assert list(m.pathways) == ["echo", "not refocused", "refocusing FID 1"]
     echo = m.pathways["echo"]
     assert moments.zero_crossing(echo.at_samples[0]) == pytest.approx(CENTER, abs=1e-6)
@@ -118,18 +87,33 @@ def test_balanced_spin_echo():
 
 
 def test_unequal_crushers_leave_a_moment_on_the_echo():
-    (m,) = moments.adc_moments(_spin_echo(crusher_2_cycles=2.5))
+    (m,) = moments.adc_moments(spin_echo_sequence(crusher_2_cycles=2.5))
     assert m.pathways["echo"].at_adc_start[1] * WIDTH == pytest.approx(-0.5)
     assert m.pathways["not refocused"].at_adc_start[1] * WIDTH == pytest.approx(5.5)
 
 
 def test_short_prephaser_moves_the_echo_earlier():
-    gx, _, balance = _readout()
-    (m,) = moments.adc_moments(_spin_echo(prephaser_fraction=0.9))
+    gx, _, balance = readout()
+    (m,) = moments.adc_moments(spin_echo_sequence(prephaser_fraction=0.9))
     shift = 0.1 * balance / (gx.amplitude * DWELL)  # samples
     assert shift > 1
     zero = moments.zero_crossing(m.pathways["echo"].at_samples[0])
     assert zero == pytest.approx(CENTER - shift, abs=1e-6)
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_prephaser_position_sets_the_readout_moment_of_each_pathway(position):
+    _, _, balance = readout()
+    (m,) = moments.adc_moments(spin_echo_sequence(prephaser_position=position))
+    assert moments.zero_crossing(m.pathways["echo"].at_samples[0]) == pytest.approx(
+        CENTER, abs=1e-6
+    )
+    expected = {
+        "before": {"echo": 0, "not refocused": 2 * balance, "refocusing FID 1": balance},
+        "after": {"echo": 0, "not refocused": 0, "refocusing FID 1": 0},
+    }[position]
+    for name, value in expected.items():
+        assert m.pathways[name].at_samples[0, CENTER] == pytest.approx(value, abs=1e-6)
 
 
 def test_echo_pathway_matches_calculate_kspace():
@@ -142,15 +126,15 @@ def test_echo_pathway_matches_calculate_kspace():
 
 
 def test_adc_before_any_excitation():
-    _, adc, _ = _readout()
+    _, adc, _ = readout()
     seq = pp.Sequence(SYSTEM)
     seq.add_block(adc)
-    seq.add_block(_block_pulse("excitation", math.pi / 2))
+    seq.add_block(block_pulse("excitation", math.pi / 2))
     (m,) = moments.adc_moments(seq)
     assert m.pathways == {}
 
 
 def test_no_adc():
     seq = pp.Sequence(SYSTEM)
-    seq.add_block(_block_pulse("excitation", math.pi / 2))
+    seq.add_block(block_pulse("excitation", math.pi / 2))
     assert moments.adc_moments(seq) == []
