@@ -1,7 +1,8 @@
 # Plan: zoom and pan in the seq-report charts
 
-Status: Phases 0 to 3 done. Phases 1, 2 and 3 are merged in PRs #44, #45 and #46.
-Phase 4 started on 2026-09-16, before the pathway card's Phase 3 (user decision).
+Status: done. All phases are merged: Phase 1 in PR #44, Phase 2 in PR #45, Phase 3 in
+PR #46 and Phase 4 in PR #49 (`3fbbb14`), on 2026-09-16. Phase 4 went before the pathway
+card's Phase 3 (user decision). That phase adds `_zoom_controls` to its chart.
 
 Base: `origin/main` at `28010f0`.
 
@@ -360,14 +361,15 @@ Owns: `TESTS.md`.
 
 ## Phase 4: zoom and pan (`feature/chart-zoom-pan`)
 
-Status: in review in PR #49. Changes after the first review, on the same branch:
+Status: done. Merged in PR #49 (`3fbbb14`). Changes after the first review, on the same branch:
 
 - The buttons are in the order ×10, ×2, ×0.5, ×0.1, Reset (D4).
 - The buttons are small and right-aligned above the plot (D16).
 - A click puts a dashed zoom marker, and the fixed zooms centre on it (D5, D11). Before, the zoom centre was the last hover position. It was not visible after the pointer left the chart, and with the buttons at the right it was usually near the right edge.
 - The main agent changed Task 4.3: a drag that ends back within 4 px of its start does not zoom.
+- Safari drew a blue focus outline around a chart after a click. A chart that a click or tap focuses now has no outline. Keyboard focus (Tab) keeps it.
 
-The main agent checked the interaction in the Browser pane (Chromium). Safari, Firefox, a real trackpad and touch are for the user to check.
+The main agent checked the interaction in the Browser pane (Chromium). The user confirmed the focus outline fix in Safari. No result for Firefox, a real trackpad or touch was recorded before the merge.
 
 Goal: each line chart has drag to zoom, fixed zoom buttons, Reset, Shift+drag
 pan and horizontal scroll pan (D1, D2, D4, D5, D8–D15).
