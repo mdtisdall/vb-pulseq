@@ -1,6 +1,7 @@
 # Plan: zoom and pan in the seq-report charts
 
-Status: Phase 0 done. Phases 1 and 2 started on 2026-09-16.
+Status: Phases 0 to 3 done. Phases 1, 2 and 3 are merged in PRs #44, #45 and #46.
+Phase 4 started on 2026-09-16, before the pathway card's Phase 3 (user decision).
 
 Base: `origin/main` at `28010f0`.
 
@@ -43,8 +44,9 @@ Measured on 2026-09-16 at `b5969f7`. The report code is the same at `28010f0`.
 | RF pulse profile | 401 positions over ±2 W |
 | Node.js in the pinned nixpkgs | 24.20.0 |
 
-Estimate, not measured: PNS at full resolution adds about 2 MB to each page.
-Phase 2 measures the real value.
+Measured in Phase 2: PNS at full resolution makes the 5mm-bw260 page 6.10 MB
+(was 4.65 MB) and the 3mm-bw100 page 6.19 MB (was 4.65 MB). The report takes
+2 to 4 s longer to write (35 s before).
 
 ## Decisions
 
@@ -164,6 +166,8 @@ Tier reason: the plan records decisions from the user.
 
 ## Phase 1: JavaScript unit tests in CI (`chore/js-tests`)
 
+Status: done. Merged in PR #44 (`f7d9893`).
+
 Goal: CI runs Node.js unit tests for pure functions of the page script. The
 page does not change its behavior.
 
@@ -243,6 +247,8 @@ Owns: `TESTS.md`.
 
 ## Phase 2: PNS at full time resolution (`feature/pns-full-resolution`)
 
+Status: done. Merged in PR #45 (`3f544b6`).
+
 Goal: each PNS lane has every sample above 0.01 %, up to 100,000 points
 (D3, D10). The "TR with the highest PNS" button only changes the view.
 
@@ -293,6 +299,10 @@ Owns: `TESTS.md`.
 ---
 
 ## Phase 3: draw only the points in the view (`feature/chart-render-window`)
+
+Status: done. Merged in PR #46 (`b345e6b`). The median redraw of the 3mm-bw100
+sequence diagram went from 70 ms to 25 ms ("Full sequence") and from 79 ms to
+3 ms ("First ADC"). The main agent did Task 3.2 itself (three lines).
 
 Goal: a line chart draws only the points in its view, with at most about
 6500 points for each segment. Each zoom step in Phase 4 redraws the chart,
@@ -349,6 +359,8 @@ Owns: `TESTS.md`.
 
 ## Phase 4: zoom and pan (`feature/chart-zoom-pan`)
 
+Status: started on 2026-09-16 at `b345e6b`.
+
 Goal: each line chart has drag to zoom, fixed zoom buttons, Reset, Shift+drag
 pan and horizontal scroll pan (D1, D2, D4, D5, D8–D15).
 
@@ -369,7 +381,7 @@ Owns: `src/vb_pulseq/report/assets/chart_math.js`, `tests/js/test_chart_math.js`
    - The centre is `anchor` if it is not null and is inside `view`. If not, the centre is the centre of `view`.
    - Return the result of `clampView`.
 3. Add `panView(view, delta, extent)`. Add `delta` to both ends. Then move the view inside the extent, without a change in width.
-4. Add `dragView(x0, x1, minSpan, extent)`. Return `null` when `x0` and `x1` are equal. If not, return `clampView([min, max], extent, minSpan)`. The caller applies the 4 px threshold.
+4. Add `dragView(x0, x1, extent, minSpan)`. The argument order is the same as in `clampView`. Return `null` when `x0` and `x1` are equal. If not, return `clampView([min, max], extent, minSpan)`. The caller applies the 4 px threshold.
 5. Write the tests first. Include:
    - ×2 about an anchor gives half the width, centred on the anchor.
    - An anchor outside the view is not used.
