@@ -1,6 +1,6 @@
 # Plan: zoom and pan in the seq-report charts
 
-Status: not started.
+Status: Phase 0 done. Phases 1 and 2 started on 2026-09-16.
 
 Base: `origin/main` at `28010f0`.
 
@@ -41,7 +41,7 @@ Measured on 2026-09-16 at `b5969f7`. The report code is the same at `28010f0`.
 | PNS JSON in the page now | 0.44 MB |
 | Gradient spectrum | 301 points from 0 to 2000 Hz |
 | RF pulse profile | 401 positions over ±2 W |
-| Node.js in the pinned nixpkgs | 22.11.0 |
+| Node.js in the pinned nixpkgs | 24.20.0 |
 
 Estimate, not measured: PNS at full resolution adds about 2 MB to each page.
 Phase 2 measures the real value.
@@ -150,7 +150,7 @@ No other file is in two phases that run at the same time.
 
 ## Phase 0: this plan (`docs/report-zoom-plan`)
 
-Status: written, not committed.
+Status: done. The plan is committed on this branch in `d2749ef`.
 
 ### Task 0.1: write and review the plan (M)
 
@@ -177,8 +177,8 @@ Owns: `flake.nix`, `scripts/check`.
 
 1. Add `pkgs.nodejs` to the devShell packages in `flake.nix`. Do not change the `nixpkgs` input.
 2. Check that `flake.lock` does not change.
-3. Check that `nix develop --command node --version` gives the nixpkgs version (22.11.0 at the pinned revision). A different version means that a system `node` came first in `PATH`.
-4. In `scripts/check`, add a `# node` step after pytest: `node --test "tests/js/test_*.js"`. The quotes let Node.js expand the pattern.
+3. Check that `nix develop --command node --version` gives the nixpkgs version (24.20.0 at the pinned revision). A different version means that a system `node` came first in `PATH`.
+4. In `scripts/check`, add a `# node` step after pytest. Let bash expand `tests/js/test_*.js` into a list. If the list is empty, print an error and exit 1. Then run `node --test` with the list. Node.js 24 exits 0 when a quoted pattern matches no file, so the step must not depend on Node.js for this.
 5. Check that the step fails when a test fails. Check that it fails when no file matches the pattern.
 
 ### Task 1.2: move the pure helpers to `chart_math.js` and test them (T2, G1)
