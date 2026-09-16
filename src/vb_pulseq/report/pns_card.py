@@ -9,7 +9,7 @@ import pypulseq as pp
 
 from vb_pulseq import pns
 
-from .markup import _AXIS_COLOR, Lane, _lanes_json, _points, _table
+from .markup import _AXIS_COLOR, Lane, _lanes_json, _points, _table, _zoom_controls
 
 _PNS_MAX_POINTS = 100_000  # the most points drawn in each PNS lane
 _PNS_ZERO_PERCENT = 0.01  # each lane leaves out the inside of runs at or below this
@@ -172,6 +172,9 @@ def _pns_html(p: dict) -> str:
         f"below {_PNS_ZERO_PERCENT:g} %. When a lane still has more than {_PNS_MAX_POINTS} "
         "samples, it draws the maximum of each run. "
         f"{zoom_note}The model can be inaccurate, and the scanner's own stimulation monitor "
-        "decides: record the PNS level that the scanner reports.</p>"
+        "decides: record the PNS level that the scanner reports. "
+        "Click the chart to mark the centre for the zoom buttons. "
+        "Drag across the chart to zoom to that range. Hold Shift and drag, or scroll "
+        "sideways, to pan.</p>"
     )
-    return status + source + table + controls + chart + note
+    return status + source + table + controls + _zoom_controls("pns-diagram") + chart + note

@@ -1,3 +1,4 @@
+import html
 import json
 import math
 import re
@@ -10,7 +11,7 @@ import pypulseq as pp
 import pytest
 
 from vb_pulseq import column, pns, report, spin_echo
-from vb_pulseq.report import pns_card
+from vb_pulseq.report import markup, pns_card
 
 ONE_TR = spin_echo.SpinEchoParams(num_averages=1)
 
@@ -601,6 +602,60 @@ def test_report_without_gradients_has_no_pns_chart(tmp_path):
     page = out.read_text()
     assert '<p class="muted">No PNS prediction: no gradients.</p>' in page
     assert 'id="pns-diagram"' not in page
+
+
+def test_zoom_controls_markup():
+    expected = (
+        '<div class="controls" role="group" aria-label="Zoom" data-zoom-for="diagram">'
+        '<button type="button" data-zoom="10" aria-label="Zoom in 10 times">×10</button>'
+        '<button type="button" data-zoom="2" aria-label="Zoom in 2 times">×2</button>'
+        '<button type="button" data-zoom="0.5" aria-label="Zoom out 2 times">×0.5</button>'
+        '<button type="button" data-zoom="0.1" aria-label="Zoom out 10 times">×0.1</button>'
+        '<button type="button" data-zoom="reset">Reset</button></div>'
+    )
+    assert markup._zoom_controls("diagram") == expected
+
+    escaped_id = html.escape('a"b')
+    assert markup._zoom_controls('a"b') == expected.replace(
+        'data-zoom-for="diagram"', f'data-zoom-for="{escaped_id}"'
+    )
+
+
+_ZOOM_HELP_SENTENCE = (
+    "Click the chart to mark the centre for the zoom buttons. Drag across the chart to zoom to "
+    "that range. Hold Shift and drag, or scroll sideways, to pan."
+)
+
+
+def test_report_has_zoom_controls_on_each_line_chart(default_seq, tmp_path):
+    out = tmp_path / "se.report.html"
+    report.write_report(default_seq, out, title="vb-spin-echo")
+    page = out.read_text()
+
+    pulse_svg_ids = re.findall(r'id="(pulse-diagram-\d+)"', page)
+    assert pulse_svg_ids  # the fixture has RF pulses with lanes
+    svg_ids = ["diagram", "spectrum-diagram", "pns-diagram", *pulse_svg_ids]
+
+    for svg_id in svg_ids:
+        controls = markup._zoom_controls(svg_id)
+        assert page.count(controls) == 1
+        after = page[page.index(controls) + len(controls) :].removeprefix("\n")
+        assert after.startswith('<div class="chart"')
+        assert f'<svg id="{svg_id}"' in after[:400]
+
+    column_card = page[
+        page.index('id="column-cross-section"') : page.index(
+            "<section", page.index('id="column-cross-section"')
+        )
+    ]
+    assert "data-zoom-for" not in column_card
+
+    diagram_card = page[: page.index('id="gradient-spectrum"')]
+    spectrum_card = page[page.index('id="gradient-spectrum"') : page.index('id="pns"')]
+    pns_card_html = page[page.index('id="pns"') : page.index('id="pulse-profiles"')]
+    pulses_card = page[page.index('id="pulse-profiles"') : page.index('id="column-cross-section"')]
+    for card in (diagram_card, spectrum_card, pns_card_html, pulses_card):
+        assert card.count(_ZOOM_HELP_SENTENCE) == 1
 
 
 @pytest.fixture(scope="module", params=["shortest TR", "TR 150 ms"])

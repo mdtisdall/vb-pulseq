@@ -55,6 +55,7 @@ and the transmit coil.
 The PNS prediction card runs the SAFE peripheral nerve stimulation model
 (pypulseq `calculate_pns`). It gives the predicted peak for all axes and for
 each axis, as a percent of the stimulation limit, with a chart against time.
+Each lane of the chart has every sample above 0.01 %, up to 100,000 points.
 Give the scanner's gradient `.asc` file with `--gradient-asc PATH`. The file is
 confidential: keep it outside this repository. Without the file, the card uses
 pypulseq's example hardware, which is not a real scanner, and says so. A peak
@@ -64,6 +65,20 @@ the PNS chart and one on the sequence diagram zoom to the TR that holds the PNS
 peak. The model runs over the whole sequence, so effects that build up over
 several TRs are included, and a vb-spin-echo report (10 averages, 50 s) takes
 about 30 s.
+
+Each line chart (the sequence diagram, the gradient spectrum, the PNS chart
+and each RF pulse profile) has zoom buttons: ×10 and ×2 zoom in, ×0.5 and ×0.1
+zoom out, and Reset goes back to the view that the page opened with. A zoom
+button centres on the dashed marker that a click on the chart puts down, or on
+the centre of the view when there is no marker. The arrow keys move the marker.
+Drag across a chart to zoom to that range. Hold Shift and drag, or scroll
+sideways, to pan. A vertical scroll still scrolls the page. With a chart
+focused, `+` or `=` zooms in ×2, `-` zooms out ×0.5, and `0` resets.
+
+A zoom out or a pan stops at the full range of the chart. A zoom in stops at a
+smallest width: 0.01 ms for the sequence diagram, 0.1 ms for the PNS chart,
+50 Hz for the spectrum, and 1/80 of the full range for a pulse profile. The
+column cross-section has no zoom.
 
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.
