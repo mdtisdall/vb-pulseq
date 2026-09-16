@@ -17,8 +17,9 @@ builds a sequence, runs the pypulseq
 timing check, and writes one self-contained HTML file: the timing-check
 result (with each error), the RF exposure, a sequence diagram (RF magnitude and phase, ADC,
 Gx, Gy, Gz; hover for values), the gradient spectrum, RF pulse profiles, the column
-cross-section, the definitions, and a block table. The default output is
-`<sequence>.report.html`. The command exits 1 when the timing check reports errors.
+cross-section, the coherence pathways, the definitions, and a block table. The
+default output is `<sequence>.report.html`. The command exits 1 when the timing
+check reports errors.
 
 The gradient spectrum card plots the spectrum of Gx, Gy, Gz and their
 root-sum-of-squares up to 2 kHz (the pypulseq `calculate_gradient_spectrum`
@@ -45,6 +46,16 @@ refocusing pulses select different axes. It shows a map of the excitation
 W × W square. It gives the FWHM and edge width on each axis, the signal
 fraction inside W × W, and the signal at the center.
 
+The coherence pathways card shows the gradient moment of each coherence
+pathway at the first ADC: the echo, the magnetization that no refocusing
+pulse inverts, and the FID of each refocusing pulse. A table gives, for each
+pathway and each axis, the moment at the echo sample and the smallest
+|moment| during the ADC, with its sample. The readout axis is in Δk, which
+is a distance from k = 0 in samples. The other axes are in cycles across W.
+A chart plots the readout moment of each pathway against the ADC sample.
+Compare the cards of two designs to see which unwanted pathways come near
+k = 0. The moments do not give the signal level.
+
 The RF exposure card gives the number of RF pulses, the peak B1, ∫B1² dt over
 the sequence, and B1+rms: over the sequence repeated, and over the highest 10 s
 window. The sequence is taken as one period that repeats, for example one TR.
@@ -66,19 +77,20 @@ peak. The model runs over the whole sequence, so effects that build up over
 several TRs are included, and a vb-spin-echo report (10 averages, 50 s) takes
 about 30 s.
 
-Each line chart (the sequence diagram, the gradient spectrum, the PNS chart
-and each RF pulse profile) has zoom buttons: ×10 and ×2 zoom in, ×0.5 and ×0.1
-zoom out, and Reset goes back to the view that the page opened with. A zoom
-button centres on the dashed marker that a click on the chart puts down, or on
-the centre of the view when there is no marker. The arrow keys move the marker.
-Drag across a chart to zoom to that range. Hold Shift and drag, or scroll
-sideways, to pan. A vertical scroll still scrolls the page. With a chart
-focused, `+` or `=` zooms in ×2, `-` zooms out ×0.5, and `0` resets.
+Each line chart (the sequence diagram, the gradient spectrum, the PNS chart,
+each RF pulse profile and the coherence pathways chart) has zoom buttons: ×10
+and ×2 zoom in, ×0.5 and ×0.1 zoom out, and Reset goes back to the view that
+the page opened with. A zoom button centres on the dashed marker that a click
+on the chart puts down, or on the centre of the view when there is no marker.
+The arrow keys move the marker. Drag across a chart to zoom to that range.
+Hold Shift and drag, or scroll sideways, to pan. A vertical scroll still
+scrolls the page. With a chart focused, `+` or `=` zooms in ×2, `-` zooms out
+×0.5, and `0` resets.
 
 A zoom out or a pan stops at the full range of the chart. A zoom in stops at a
 smallest width: 0.01 ms for the sequence diagram, 0.1 ms for the PNS chart,
-50 Hz for the spectrum, and 1/80 of the full range for a pulse profile. The
-column cross-section has no zoom.
+50 Hz for the spectrum, 1/80 of the full range for a pulse profile, and 4
+samples for the coherence pathways chart. The column cross-section has no zoom.
 
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.

@@ -1,6 +1,7 @@
 """Coherence pathways card: the moment of each pathway at the first ADC that has
 pathways."""
 
+import html
 import math
 
 import numpy as np
@@ -8,7 +9,7 @@ import pypulseq as pp
 
 from vb_pulseq import moments, seq_utils
 
-from .markup import Lane, _fmt, _lanes_json, _sig
+from .markup import Lane, _blocks_cell, _fmt, _lanes_json, _sig, _table, _zoom_controls
 
 _AXES = ("x", "y", "z")
 _FID_COLORS = ("gz", "gy", "gx")
@@ -54,13 +55,18 @@ def _differs(adc: moments.AdcMoments, selected: moments.AdcMoments, scale: np.nd
     )
 
 
+def _value(v: float) -> float:
+    """`v` to 4 significant digits, or 0 when |v| is within the tolerance."""
+    return 0.0 if abs(v) <= _TOLERANCE else _sig(v)
+
+
 def _lane_axis(values: np.ndarray) -> tuple[list[float], list[float], list[str]]:
     """Domain, ticks and tick labels of a lane. 0 is always a tick."""
     lo = min(float(values.min()), 0.0)
     hi = max(float(values.max()), 0.0)
     span = hi - lo
     domain = [-1.0, 1.0] if span == 0 else [lo - 0.1 * span, hi + 0.1 * span]
-    ticks = list(dict.fromkeys(_sig(v) for v in (lo, 0.0, hi)))
+    ticks = list(dict.fromkeys(_value(v) for v in (lo, 0.0, hi)))
     return domain, ticks, [_fmt(t) for t in ticks]
 
 
@@ -115,12 +121,12 @@ def pathway_data(seq: pp.Sequence) -> dict:
                 "start_block": block_at(p.start_s),
                 "inversion_blocks": [block_at(t) for t in p.inversions_s],
                 "at_echo": {
-                    axis: _sig(float(np.interp(s, samples, values[a])))
+                    axis: _value(float(np.interp(s, samples, values[a])))
                     for a, axis in enumerate(_AXES)
                 },
                 "min_abs": {
                     axis: {
-                        "value": _sig(float(magnitude[a].min())),
+                        "value": _value(float(magnitude[a].min())),
                         "sample": int(magnitude[a].argmin()),
                     }
                     for a, axis in enumerate(_AXES)
@@ -134,7 +140,7 @@ def pathway_data(seq: pp.Sequence) -> dict:
                 title=name,
                 unit="Δk",
                 color=_lane_color(index),
-                segments=[[[n, _sig(float(v))] for n, v in enumerate(values[readout])]],
+                segments=[[[n, _value(float(v))] for n, v in enumerate(values[readout])]],
                 domain=domain,
                 ticks=ticks,
                 tick_labels=tick_labels,
@@ -158,3 +164,82 @@ def pathway_data(seq: pp.Sequence) -> dict:
         "pathways": pathways,
         "lanes": _lanes_json(lanes),
     }
+
+
+def _pathways_summary(data: dict) -> str:
+    sample = _fmt(data["echo_sample"])
+    sentences = [f"ADC in block {data['adc_block']}, {data['num_samples']} samples."]
+    if data["echo_zero_found"]:
+        sentences.append(f"The echo is at sample {sample}.")
+    else:
+        sentences.append(
+            f"The echo moment on G{data['readout_axis']} does not cross zero during the ADC. "
+            f"The values are at sample {sample}."
+        )
+    if data["num_differ"] > 0:
+        sentences.append(
+            f"{data['num_differ']} of the other {data['num_adcs'] - 1} ADCs have different moments."
+        )
+    return f"<p>{' '.join(sentences)}</p>"
+
+
+def _pathways_table(data: dict) -> str:
+    units = data["units"]
+    headers = ["Pathway", "Start block", "Inversion blocks"]
+    headers += [f"G{a} at echo ({units[a]})" for a in _AXES]
+    headers += [f"Smallest |G{a} moment| ({units[a]})" for a in _AXES]
+    rows = []
+    for p in data["pathways"]:
+        inversions = _blocks_cell(p["inversion_blocks"]) if p["inversion_blocks"] else "none"
+        row = [p["name"], p["start_block"], inversions]
+        row += [_fmt(p["at_echo"][a]) for a in _AXES]
+        row += [
+            f"{_fmt(p['min_abs'][a]['value'])} at sample {p['min_abs'][a]['sample']}" for a in _AXES
+        ]
+        rows.append(row)
+    return _table(headers, rows)
+
+
+def _pathways_html(data: dict) -> str:
+    """The body of the "Coherence pathways" card: the summary, the table, the chart and its
+    explanation, or a note that there is no table."""
+    if data["reason"] is not None:
+        return f'<p class="muted">No coherence pathways: {html.escape(data["reason"])}.</p>'
+
+    axis = data["readout_axis"]
+    aria = f"Coherence pathways: the G{axis} moment of each pathway in Δk against ADC sample."
+    chart = (
+        '<div class="chart" id="pathways-chart">'
+        f'<svg id="pathways-diagram" tabindex="0" role="img" aria-label="{html.escape(aria)}">'
+        "</svg>"
+        '<div class="tip" id="pathways-tip" hidden></div>'
+        "</div>"
+    )
+    other_axes = (
+        "The other axes are in cycles across W, the SliceThickness definition."
+        if data["width_mm"] is not None
+        else "The other axes are in 1/m, because the sequence has no SliceThickness definition."
+    )
+    note = (
+        '<p class="muted">Each row is one coherence pathway at the ADC above. "echo" is the '
+        'excitation magnetization, inverted at each refocusing pulse. "not refocused" is '
+        'excitation magnetization that no refocusing pulse inverts. "refocusing FID j" is '
+        "magnetization that refocusing pulse j tips into the transverse plane. A pathway "
+        "makes an echo at the sample where its moment is 0 on every axis. "
+        f"G{axis} is the readout axis, in Δk: the change of the echo moment between two "
+        "samples at the echo. A value in Δk is a distance from k = 0 in samples. "
+        f"{other_axes} "
+        "The moments do not give the signal of a pathway. The signal also depends on the "
+        "excited volume, T2* and B0. The calculation assumes that each RF pulse acts at its "
+        "center. It does not include stimulated echoes or other pathways of more than one "
+        "refocusing pulse. Click the chart to mark the centre for the zoom buttons. Drag "
+        "across the chart to zoom to that range. Hold Shift and drag, or scroll sideways, to "
+        "pan.</p>"
+    )
+    return (
+        _pathways_summary(data)
+        + _pathways_table(data)
+        + _zoom_controls("pathways-diagram")
+        + chart
+        + note
+    )

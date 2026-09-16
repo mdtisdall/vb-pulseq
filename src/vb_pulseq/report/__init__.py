@@ -1,5 +1,5 @@
 """HTML review report for a Pulseq sequence: diagram, timing check, gradient spectrum,
-PNS prediction and RF pulse profiles.
+PNS prediction, RF pulse profiles and coherence pathways.
 
 `seq-report NAME [OUTPUT]` builds a sequence from this package, runs the
 pypulseq timing check, and writes one self-contained HTML file. The diagram
@@ -24,6 +24,7 @@ from .column_card import _column_html, column_data
 from .diagram import _timing_html, sequence_data, timing_errors
 from .exposure_card import _rf_exposure_html, rf_exposure_data
 from .markup import _table
+from .pathways_card import _pathways_html, pathway_data
 from .pns_card import _pns_html, pns_data
 from .pulses_card import (
     _PULSE_TABLE_HEADERS,
@@ -73,6 +74,7 @@ def render_report(
     data["pns"] = pns_data(seq, gradient_asc)
     data["pulses"] = pulse_profile_data(seq)
     data["column"] = column_data(seq)
+    data["pathways"] = pathway_data(seq)
     blocks = data["blocks"]
     block_note = (
         f'<p class="muted">First {MAX_BLOCK_ROWS} of {len(blocks)} blocks.</p>'
@@ -127,6 +129,7 @@ def render_report(
             "__PULSE_TABLE__": pulse_table,
             "__PULSE_CHARTS__": pulse_charts,
             "__COLUMN__": column_html,
+            "__PATHWAYS__": _pathways_html(data["pathways"]),
             "__BLOCK_NOTE__": block_note,
             "__BLOCKS__": block_table,
             "__CSS__": _CSS,

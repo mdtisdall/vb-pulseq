@@ -726,6 +726,19 @@
     });
   }
 
+  if (DATA.pathways.lanes.length) {
+    laneChart({
+      svg: document.getElementById("pathways-diagram"),
+      chart: document.getElementById("pathways-chart"),
+      tip: document.getElementById("pathways-tip"),
+      lanes: DATA.pathways.lanes,
+      xDomain: [0, DATA.pathways.num_samples - 1],
+      minSpan: 4,
+      xLabel: "ADC sample",
+      cursorText: v => `sample ${v.toFixed(1)}`,
+    });
+  }
+
   columnChart();
 
   // A chart focused by a click or tap shows no focus outline (Safari draws one on a click).
