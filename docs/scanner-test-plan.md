@@ -3,11 +3,23 @@
 Status: not run yet.
 
 The sequence has passed only offline checks: the pypulseq timing check, unit
-tests, and Bloch simulations of the pulses, including an emulation of how the
-interpreter positions the column from the UI. This plan lists what still has to
-be checked on a scanner. The UI positioning labels (NOPOS, NOROT, NOSCL) are
-marked experimental in the Pulseq specification, so tests 9 to 12 cover
-behaviour that only the interpreter can confirm.
+tests, and Bloch simulations of the pulses. No offline check yet shows how the
+interpreter positions the column from the UI. The UI positioning labels (NOPOS,
+NOROT, NOSCL) are marked experimental in the Pulseq specification, and the
+column has a different select axis for each pulse (z for the 90°, y for the
+180°), so there is no single slice plane for the interpreter to move.
+
+This plan has two parts:
+
+- **Simulator tests (S1 to S12)** run the Pulseq interpreter in the Siemens
+  IDEA simulator. The simulator writes the RF, gradient and ADC events that the
+  interpreter plays, with the frequency and phase of each event, for any UI
+  position, rotation and scaling. Do these tests first: they need no scanner
+  time and no phantom, and they show directly whether the 90°, the 180° and the
+  ADC each follow the UI.
+- **Scanner tests (1 to 17)** check what only spins and hardware can show.
+  [Where each test runs](#where-each-test-runs) gives the part of each scanner
+  test that the simulator covers.
 
 `vb-spin-echo` writes six versions: column width 5 mm or 3 mm, each with
 readout bandwidth 100, 260 or 400 Hz/pixel. Unless a test says otherwise, run
@@ -72,7 +84,22 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 | Labels | NOPOS = NOROT = NOSCL = 0 (UI position, rotation and scaling applied); AVG = 0 to 9, set on the ADC of each average; all other counters 0 |
 | Extra definitions | `BandwidthPerPixel`, `ReadoutOversamplingFactor` |
 
-## Setup
+## Simulator setup
+
+- Use an IDEA installation for the scanner's software line (XA60) and the same Pulseq interpreter build as the scanner. Select the system configuration of the scanner (Prisma). Record: IDEA version, interpreter version, system configuration, `.seq` file git commit.
+- Load the `.seq` file into the Pulseq interpreter, set the protocol in POET, and simulate with RF phase output (`sim /RFP+`).
+- Keep these files for each simulation: `_INF`, `_RFD`, `_RFP`, `_GRX`, `_GRY`, `_GRZ`, and `_ADC` and `_NC1` if the simulator writes them. Name each set `<version>_S<test>_<case>`, for example `5mm_bw260_S2_case1`.
+- Record the transmitter reference voltage of the simulation (S11). dsv2pulseq uses 223.529 V by default.
+- What the files contain:
+  - `_INF` lists each event block with the time of each event. Its `Freq/Phase` column gives the frequency and phase of each RF and ADC event. In the Siemens example files the first number is the frequency (Hz); confirm this with S2 case 0 against case 1. The header of each ADC (`adc MeasHeader`) has the MDH fields, including the loop counters, the slice position (`sSD.sSlicePosVec`) and the rotation as a quaternion (`sSD.aflQuaternion`).
+  - `_RFD` and `_RFP` give the RF magnitude (V) and phase (degrees) on a 5 µs raster.
+  - `_GRX`, `_GRY` and `_GRZ` give the gradients. Confirm that these are physical axes with the sagittal case of S4.
+- If a UI shift leaves every `Freq/Phase` value at 0, the interpreter may put the offset in the RF phase instead. Then the slope of `_RFP` during each pulse gives its frequency (Hz = slope in degrees per second ÷ 360), and `_NC1` gives the ADC frequency.
+- Siemens patient-axis conventions can change the sign of an offset. Compare magnitudes and which event gets the offset; S2 case 4 uses a different shift on each axis so that the axis mapping is clear.
+- The `.seq` file runs 10 averages at TR 5 s (50 s). If the simulation is too slow, ask for a copy with one average.
+- The IDEA installation may have the gradient coil file (`MP_GPA_*.asc`) of the selected system. If it does, record its file name: it can replace the file from the scanner in the scanner setup below, if the system and software match. The file is Siemens-confidential: do not commit it.
+
+## Scanner setup
 
 - Record: scanner model and software version, Pulseq interpreter version, coil, `.seq` file git commit.
 - **To do: get the gradient coil hardware file (`.asc`) from the Prisma (XA60).** The offline PNS check (SAFE model, pypulseq `Sequence.calculate_pns`) needs it. Without it, the check can use only an example scanner.
@@ -91,7 +118,184 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 - Use the same position, adjustments and receive coil for all versions, so that the comparisons in tests 16 and 17 are valid.
 - Reconstruction for the profile: Fourier transform of the 512 samples, then keep the central 256 pixels (the encoded 128 mm).
 
-## Tests
+## Simulator tests
+
+Run these before any scanner time. S2 is the decisive one for the column: it
+shows whether the 180°, which selects along the phase-encode axis, follows a UI
+shift along that axis.
+
+Expected offsets are γ·G·r, with G the gradient of that event in the `.seq`
+file and r the UI shift along its axis. Unless a test says otherwise, use
+`vb_spin_echo_5mm_bw260.seq`, transverse, readout R>>L, phase-encode A>>P, and
+accept a value within 1 % of the expectation, or below 1 Hz where the
+expectation is 0.
+
+### S1. Load, protocol geometry and baseline waveforms
+
+1. Load each of the six versions in POET. Record the geometry fields (scanner test 1, step 2) and the smallest phase FOV that the UI accepts for each column width (scanner test 1, step 3).
+2. Simulate `5mm_bw260` at isocenter, transverse. Record any preparation error or warning.
+3. Compare `_GRX`, `_GRY` and `_GRZ` with the gradients of the `.seq` file: amplitude, duration and order of every block. Record any fixed time shift; dsv2pulseq reports 20 µs for a frequency or phase event.
+4. Every RF and ADC event should have frequency 0. The 180° may show its 90° phase offset.
+
+Pass when the played waveforms match the `.seq` file and nothing is offset at isocenter.
+
+### S2. Translation along each logical axis
+
+Simulate `5mm_bw260` in each case, changing only the position:
+
+| Case | UI shift | 90° | 180° | ADC |
+|---|---|---|---|---|
+| 0 | none | 0 | 0 | 0 |
+| 1 | A/P 10 mm (phase encode) | 0 | **2000 Hz** | 0 |
+| 2 | H/F 10 mm (slice) | 2000 Hz | 0 | 0 |
+| 3 | R/L 20 mm (readout) | 0 | 0 | 10417 Hz |
+| 4 | R/L 13, A/P 7, H/F 11 mm | 2200 Hz | 1400 Hz | 6771 Hz |
+
+Repeat cases 1 and 2 with `3mm_bw260`: the RF values become 3333 Hz, because the
+select gradients are 5/3 larger, and the ADC values do not change.
+
+Check all 10 averages, including the first block, which also sets the NOPOS,
+NOROT and NOSCL labels.
+
+**Case 1 decides whether the sequence works as written.** If the 180° gets no
+offset there, the interpreter moves only along the slice normal, the refocused
+slab stays at the phase-encode center, and a shifted column loses its signal.
+Stop and change the design before scanner tests 9 to 11: either put the offsets
+in the file with NOPOS = 1, or use a rotated block for the 180°.
+
+### S3. Rotation of the gradients
+
+Simulate `5mm_bw260` at isocenter in each orientation: sagittal, coronal,
+single-oblique (T>C 20°), double-oblique (T>C 20° and >S 15°), in-plane 30°,
+and with the phase-encode direction swapped (R>>L).
+
+For each, take the rotation from the quaternion in an ADC header and compare
+the physical gradients with the rotation applied to the logical gradients of the
+`.seq` file. Check every gradient: the two select gradients, the slice
+rephaser, both crushers, the readout prephaser and the readout.
+
+Pass when each physical waveform matches within 1 %, with no change in timing,
+and the rotation is the same in every block.
+
+### S4. Rotation and translation together
+
+1. Double-oblique (T>C 20° and >S 15°), in-plane 30°, with the case 4 shift of S2. Expected offset of each event: γ·G·(Rᵀr), with R the rotation from the ADC header and r the UI shift in patient coordinates.
+2. Phase-encode direction swapped (R>>L), shifted 10 mm along the new phase-encode direction. The 180° should take the offset, and the ADC should not.
+
+Pass when every offset matches within 1 %.
+
+### S5. Timing of the offset events
+
+From `_INF`, for each RF and ADC event with an offset: the frequency or phase
+event starts at or before the event and ends at or after it.
+
+From `_RFD` with `_GRX`, `_GRY` and `_GRZ`: each RF pulse lies entirely on the
+constant part of its select gradient. The flat top of the select gradient is
+exactly as long as the pulse in the `.seq` file, with no margin, so a delay on
+the interpreter side would put the ends of the pulse on the ramps.
+
+Pass when the offsets cover the whole event and the gradient is constant within
+0.1 % over each RF pulse and over every ADC sample.
+
+### S6. End-to-end simulation of the played waveforms
+
+This checks frequency, phase reference and timing together, without depending
+on how the `Freq/Phase` fields are read. No script does this yet.
+
+1. Take one TR of `_RFD` and `_RFP` (convert to B1 with the reference voltage of S11), the physical gradients, and the ADC frequency and phase.
+2. Bloch-simulate a grid of positions around the UI position: the plane across the column, and a line along it.
+3. Report the column center and its FWHM on each axis, the position of the echo in the profile, and the echo phase.
+
+Do this for S2 case 0, S2 case 4 and S4 case 1. Pass when the column center is
+within 0.1 mm of the UI position, the FWHM matches the unshifted case within
+0.1 mm, the echo stays on sample 257 of 512, and a spin at the UI position
+appears at the center of the profile within 0.1 pixel. Record the echo phase of
+each case: a phase that changes with the shift is harmless for magnitude, but
+matters if averages are ever combined as complex data.
+
+### S7. UI scaling (NOSCL = 0)
+
+With `5mm_bw260`:
+
+1. Set the UI slice thickness to 10 mm. The 90° select gradient and the slice rephaser should halve (4.70 to 2.35 mT/m), and with a 10 mm slice shift the 90° offset should halve to 1000 Hz.
+2. Change the phase FOV, as far as the UI allows. Record what scales with it: the 180° select gradient, the crushers (19.85 mT/m at 5 mm), or both. A gradient that scales up must stay within the hardware limits, and crushers that scale change how much is crushed across the column.
+3. Set the UI readout FOV to 256 mm. The readout should halve (12.23 to 6.12 mT/m), and with a 20 mm readout shift the ADC offset should halve to 5208 Hz.
+
+Pass when each offset follows its scaled gradient. Record every gradient that
+the UI scales, and every one it does not.
+
+### S8. The flags (NOPOS, NOROT, NOSCL = 1)
+
+Needs control files that set each flag to 1. `vb-spin-echo` does not write them
+yet.
+
+1. NOPOS = 1, with the S2 case 4 shift: every offset should be 0.
+2. NOROT = 1, double-oblique: the physical gradients should stay as they are in the transverse case.
+3. NOSCL = 1, UI slice thickness 10 mm: no gradient should change.
+
+Pass when each flag has its effect. This confirms that the interpreter reads
+the flags, so a pass in S2 is not an accident of the default behaviour.
+
+### S9. Raw data headers
+
+From the ADC headers in `_INF` of the S2 case 0 simulation of each version:
+
+1. Ten ADCs, `ushSamplesInScan` 512, and the dwell time of the version.
+2. `sLC.ushAcquisition` 0 to 9 in order, every other counter 0.
+3. `ushKSpaceCentreColumn`: record the value. The sequence puts k = 0 on sample 256 (0-based). This is the open question in [TODO.md](../TODO.md).
+4. The slice position and quaternion equal the UI values of the case.
+
+Pass when the counters and sample count are as expected and the centre column is recorded.
+
+### S10. ADC dwell times
+
+Simulate all six versions at isocenter. Record the dwell time in each ADC
+header and any preparation error, in particular for the 400 Hz/pixel versions
+(4.9 µs dwell). A refusal here should also happen on the scanner, if the
+simulator uses the scanner's system configuration.
+
+### S11. RF amplitude scaling
+
+From `_RFD`, record the peak voltage of each pulse and divide by the reference
+voltage of the simulation. Expected, if the interpreter uses the Siemens
+reference-voltage definition (a 1 ms rectangular 180°, 11.74 µT): 0.520 for the
+90° and 1.941 for the 180°, the same for all six versions. At 223.53 V that is
+116 V and 434 V.
+
+Pass within 2 %. A different ratio means the interpreter scales RF amplitude in
+another way, which changes the flip angles on the scanner.
+
+### S12. Gradient load in the simulator
+
+Record any stimulation, gradient-limit or duty-cycle message that the simulator
+or the sequence unit test reports, for the transverse case and for the
+double-oblique case of S3. The physical axes carry different loads once the FOV
+is rotated, which the offline PNS prediction of `seq-report` does not cover: it
+uses the logical waveforms.
+
+## Where each test runs
+
+| Scanner test | Covered by the simulator | Still needs the scanner |
+|---|---|---|
+| 1. Load and geometry | Load, geometry fields, minimum phase FOV, gradient scaling (S1, S7) | Repeat the load only if the scanner's interpreter build differs |
+| 2. RF power, B1, SAR | RF amplitude scaling (S11) | SAR and B1+rms prediction, flip-angle check |
+| 3. ADC dwell | Dwell in the header, preparation errors (S10) | Confirm the accepted dwell on hardware |
+| 4. Echo formation | Nominal ADC and gradient timing as played (S1, S6) | Gradient delay, eddy currents, amplitude and phase stability |
+| 5. Receive filter | None | All |
+| 6. Crushers | Crusher areas as played, including UI scaling (S1, S7) | Residual signal outside the column |
+| 7. Cross-section | Predicted widths from the played waveforms (S6) | Measured widths |
+| 8. Readout profile | Readout amplitude, direction and FOV scaling (S3, S7) | Measured length and edge width |
+| 9. UI translation | Offsets on every axis (S2, S5, S6) | One vial run, to confirm the simulator |
+| 10. UI rotation | Physical gradients in every orientation (S3) | One oblique vial run |
+| 11. Rotation and shift | Offsets with rotation (S4, S6) | One combined vial run |
+| 12. UI scaling | Every scaled gradient and its offset (S7) | One thickness check on the phantom |
+| 13. Chemical shift | None | All |
+| 14. Gradient load, PNS | Simulator messages, physical waveforms (S12) | Real PNS, heating, acoustic noise |
+| 15. Raw data | Counters, samples, centre column (S9) | Twix export, and that the scanner does not average the ADCs |
+| 16. Width comparison | Items 3 and 6 (S1, S7) | Signal, SNR, measured widths, leakage |
+| 17. Bandwidth comparison | Item 3 (S10) | SNR, echo position, sharpness, filter |
+
+## Scanner tests
 
 ### 1. Load and protocol geometry (includes minimum UI phase FOV)
 
@@ -165,7 +369,9 @@ Pass when lengths are within one pixel of the known length at all bandwidths. A 
 
 ### 9. UI translation
 
-With the small vial off-center, in a transverse orientation:
+Do S2, S5 and S6 first. They give the offset of each pulse directly, so this
+test only has to confirm them on spins. With the small vial off-center, in a
+transverse orientation:
 
 1. Place the column through the vial on the localizer. Record the signal and the vial position in the profile.
 2. Shift the column by +10 mm and −10 mm along the phase-encode axis, then along the slice axis. The signal should drop to noise level.
@@ -176,7 +382,8 @@ Pass when the signal appears only when the column goes through the vial, and the
 
 ### 10. UI rotation
 
-Repeat the vial test (test 9, step 1, one ±10 mm shift and one readout shift) in each orientation:
+Do S3 first: it compares the physical gradients with the UI rotation in every
+orientation below. Repeat the vial test (test 9, step 1, one ±10 mm shift and one readout shift) in each orientation:
 
 - sagittal and coronal;
 - single-oblique (for example T>C 20°);
@@ -187,11 +394,14 @@ Pass when the column goes through the vial in each orientation, with signal simi
 
 ### 11. Rotation and off-center together
 
-Use a double-oblique orientation with the column shifted along all three axes (for example 15 mm, −25 mm, 20 mm). Repeat the vial test, one edge scan (test 7) along each select axis, and the length measurement (test 8).
+Do S4 and S6 first. Use a double-oblique orientation with the column shifted along all three axes (for example 15 mm, −25 mm, 20 mm). Repeat the vial test, one edge scan (test 7) along each select axis, and the length measurement (test 8).
 
 Pass when the vial and edge positions match the localizer, and the widths and length match tests 7 and 8.
 
 ### 12. UI scaling (NOSCL = 0)
+
+S7 gives every gradient that the UI scales, so this test only confirms the
+effect on signal and width.
 
 1. Change the UI slice thickness to twice the column width (10 mm or 6 mm). In the uniform phantom, the signal should about double; an edge scan along z should give about twice the width.
 2. If the UI allows it, change the phase FOV and check the width along y in the same way.
@@ -250,6 +460,25 @@ Decide from these results which bandwidth to use.
 
 Record one row for each test and version that you run. Use the version name,
 for example `5mm_bw260`.
+
+### Simulator
+
+| Test | Version | Date | IDEA / interpreter / system configuration | Result | Notes |
+|---|---|---|---|---|---|
+| S1 | | | | | Minimum UI phase FOV: ; time shift: |
+| S2 | | | | | 90° / 180° / ADC offset (Hz), case 1: |
+| S3 | | | | | |
+| S4 | | | | | |
+| S5 | | | | | |
+| S6 | | | | | Column center error: ; FWHM: ; echo phase: |
+| S7 | | | | | Gradients that the UI scales: |
+| S8 | | | | | |
+| S9 | | | | | ushKSpaceCentreColumn: |
+| S10 | | | | | Dwell times: |
+| S11 | | | | | Reference voltage: ; V/Vref 90° / 180°: |
+| S12 | | | | | |
+
+### Scanner
 
 | Test | Version | Date | Scanner / software / interpreter | Result | Notes |
 |---|---|---|---|---|---|
