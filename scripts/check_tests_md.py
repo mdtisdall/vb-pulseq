@@ -4,18 +4,26 @@ Run it in the devShell from the repository root:
 
     nix develop --command uv run python scripts/check_tests_md.py
 
-Most tests come from `pytest --collect-only`, so they are the pytest tests that CI
-runs. A parametrized test is one test. The rest are JavaScript tests: each top-level
-`test("test_...")` call in a file that matches `tests/js/test_*.js`. JavaScript tests
-are found by reading the file's text, not by running Node.js. The entries in TESTS.md
-are the `#### `test_name`` headings. Each one belongs to the test file that the `###`
-heading above it names, for example `### 2.2 The bandwidth tool (`test_bandwidths.py`)`.
-Tests and entries are compared by file name and test name, so a test name that is in
-two files needs an entry in each file's section.
+There are two ways to get the pytest tests. Without `--collected`, this script runs
+`pytest --collect-only` itself. With `--collected PATH`, it reads the collected test
+node IDs from PATH instead, one on each line, in the format of `pytest --collect-only
+-q`. `scripts/check` uses this form, with the file that its own pytest run already
+wrote:
+
+    nix develop --command uv run python scripts/check_tests_md.py --collected PATH
+
+Either way, a parametrized test is one test. The rest are JavaScript tests: each
+top-level `test("test_...")` call in a file that matches `tests/js/test_*.js`.
+JavaScript tests are found by reading the file's text, not by running Node.js. The
+entries in TESTS.md are the `#### `test_name`` headings. Each one belongs to the test
+file that the `###` heading above it names, for example `### 2.2 The bandwidth tool
+(`test_bandwidths.py`)`. Tests and entries are compared by file name and test name, so
+a test name that is in two files needs an entry in each file's section.
 
 Exits 1 and lists each difference when TESTS.md does not match.
 """
 
+import argparse
 import re
 import subprocess
 import sys
@@ -30,8 +38,8 @@ SECTION_HEADING = re.compile(r"^#{1,3} ")
 ENTRY_HEADING = re.compile(r"^#### `(test_\w+)`\s*$")
 
 
-def collected_tests() -> set[tuple[str, str]]:
-    """(file name, test name) of each test that pytest collects."""
+def collect_node_ids() -> list[str]:
+    """Node IDs of each test, from running `pytest --collect-only` here."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
         cwd=ROOT,
@@ -41,7 +49,23 @@ def collected_tests() -> set[tuple[str, str]]:
     )
     if result.returncode != 0:
         sys.exit(f"pytest --collect-only failed:\n{result.stdout}{result.stderr}")
-    node_ids = [line for line in result.stdout.splitlines() if "::" in line]
+    return [line for line in result.stdout.splitlines() if "::" in line]
+
+
+def read_node_ids(path: Path) -> list[str]:
+    """Node IDs of each test, from a file that a pytest run wrote, one on each line."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        sys.exit(f"could not read collected tests file {path}: {error}")
+    return [line for line in text.splitlines() if "::" in line]
+
+
+def collected_tests(node_ids: list[str]) -> set[tuple[str, str]]:
+    """(file name, test name) of each test named by `node_ids`.
+
+    `node_ids` is in the format of `pytest --collect-only -q`.
+    """
     paths = {node_id.split("::")[0] for node_id in node_ids}
     names = Counter(Path(path).name for path in paths)
     duplicates = sorted(name for name, count in names.items() if count > 1)
@@ -110,7 +134,18 @@ def documented_tests(text: str) -> tuple[set[tuple[str, str]], list[str]]:
 
 
 def main() -> int:
-    tests = collected_tests()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--collected",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="file of node IDs from a pytest run, one on each line, instead of "
+        "running `pytest --collect-only` here",
+    )
+    args = parser.parse_args()
+    node_ids = read_node_ids(args.collected) if args.collected else collect_node_ids()
+    tests = collected_tests(node_ids)
     js_tests, problems = javascript_tests()
     same_name = sorted({f for f, _ in tests} & {f for f, _ in js_tests})
     if same_name:
