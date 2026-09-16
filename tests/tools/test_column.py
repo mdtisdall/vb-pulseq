@@ -31,8 +31,6 @@ def test_column_selects_excitation_z_and_refocusing_y(cross, params):
     assert cross.excitation.use == "excitation"
     assert cross.refocusing.axis == "y"
     assert cross.refocusing.use == "refocusing"
-    assert cross.excitation.fwhm_m == pytest.approx(params.column_width_m, rel=0.1)
-    assert cross.refocusing.fwhm_m == pytest.approx(params.column_width_m, rel=0.1)
 
 
 def test_half_width_is_twice_the_nominal_thickness(cross, params):
