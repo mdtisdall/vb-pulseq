@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ sequence report</title>
+<style>__CSS__</style>
+</head>
+<body>
+<main>
+<h1>__TITLE__</h1>
+<p class="sub">__SUBTITLE__</p>
+
+<section class="card">
+<h2>Timing check</h2>
+__TIMING__
+</section>
+
+<section class="card" id="rf-exposure">
+<h2>RF exposure</h2>
+__RF_EXPOSURE__
+</section>
+
+<section class="card">
+<h2>Sequence diagram</h2>
+<div class="controls" role="group" aria-label="Time window">
+<button type="button" data-view="first-adc" aria-pressed="true">First ADC (0–__FIRST_ADC_MS__ ms)</button>
+<button type="button" data-view="full" aria-pressed="false">Full sequence (0–__FULL_MS__ ms)</button>__PEAK_TR_BUTTON__
+</div>
+<div class="chart" id="chart">
+<svg id="diagram" tabindex="0" role="img"
+  aria-label="Sequence diagram: RF magnitude and phase, ADC, Gx, Gy and Gz against time"></svg>
+<div class="tip" id="tip" hidden></div>
+</div>
+<p class="muted">Hover the diagram, or focus it and use the arrow keys, to read values.
+RF phase is drawn where |B1| is above 1% of that pulse's peak.</p>
+</section>
+
+<section class="card" id="gradient-spectrum">
+<h2>Gradient spectrum</h2>
+__SPECTRUM__
+</section>
+
+<section class="card" id="pns">
+<h2>PNS prediction</h2>
+__PNS__
+</section>
+
+<section class="card" id="pulse-profiles">
+<h2>RF pulse profiles</h2>
+__PULSE_TABLE__
+<p class="muted">The profiles come from a Bloch (Cayley-Klein) simulation of each unique RF
+pulse with its select gradient, at 401 positions over ±2 W, where W is the SliceThickness
+definition. They are relative to the slice center; RF frequency and phase offsets are not
+simulated. |Mxy| and Mz are for M0 = 1; |β|² is the refocusing profile of a crushed spin
+echo. The phase is Mxy after the gradient area from the RF end to the end of the next
+block, relative to its phase at the slice center (given as the center phase), so a
+rephaser that works leaves it flat at 0. It is drawn where |Mxy| is at least 10% of its
+maximum. The shaded band in each
+chart is the nominal thickness W, centered on 0.</p>
+__PULSE_CHARTS__
+</section>
+
+<section class="card" id="column-cross-section">
+<h2>Column cross-section</h2>
+__COLUMN__
+</section>
+
+<section class="card">
+<h2>Definitions</h2>
+__DEFINITIONS__
+</section>
+
+<section class="card">
+<details>
+<summary>Blocks (table view)</summary>
+__BLOCK_NOTE__
+__BLOCKS__
+</details>
+</section>
+</main>
+<script type="application/json" id="seq-data">__DATA__</script>
+<script>
+__JS__
+</script>
+</body>
+</html>

@@ -42,6 +42,16 @@ def test_block_table(lanes):
     assert events[-1] == "delay"
 
 
+def test_substitute_replaces_every_placeholder():
+    page = report._substitute("__A__-__B__", {"__A__": "1", "__B__": "2"})
+    assert page == "1-2"
+
+
+def test_substitute_raises_on_unresolved_placeholder():
+    with pytest.raises(ValueError, match="__MISSING__"):
+        report._substitute("before __MISSING__ after", {"__A__": "1"})
+
+
 def test_report_for_valid_sequence(tmp_path):
     out = tmp_path / "se.report.html"
     errors = report.write_report(spin_echo.build_sequence(ONE_TR), out, title="vb-spin-echo")
