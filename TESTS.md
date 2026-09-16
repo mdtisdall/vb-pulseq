@@ -3071,3 +3071,48 @@ array as `view`. It calls `zoomView(view, 2, 15, extent, 5)` and checks that
 copy.
 
 **Assumptions:** None beyond the file's assumptions.
+
+### 3.12 SLR design cache (`test_slr_cache.py`)
+
+The tests design the same two SLR pulses many times: each vb-spin-echo
+sequence that a test builds designs its excitation and refocusing pulses
+again. A session fixture in `tests/conftest.py` replaces sigpy's `dzrf` with
+a wrapper that stores each result by its arguments. The wrapper designs each
+pulse one time and returns a copy of the stored array on every call. When
+the arguments cannot be hashed, it calls `dzrf` and stores nothing. The
+fixture applies to every test in the session.
+
+**Assumptions for the whole file:**
+
+- `dzrf` gives the same result for the same arguments. The physics and tool
+  tests then get the same pulses as without the cache.
+- The fixture replaces `dzrf` in the module `sigpy.mri.rf.slr`. pypulseq
+  finds `dzrf` in that module each time it designs a pulse, so it uses the
+  wrapper. Code that took `dzrf` from the module before the session started
+  does not use the wrapper.
+
+#### `test_slr_design_cache_matches_sigpy`
+
+**Checks:** The cached `dzrf` gives the same pulse as sigpy's `dzrf`, on the
+first call and on a repeated call.
+
+**How:** The test calls the cached `dzrf` two times with the arguments of an
+excitation pulse (600 samples, TBW 6, `ex`, `ls`, ripples 0.01,
+`cancel_alpha_phs`). It calls the original function, which the wrapper keeps
+in `__wrapped__`, one time with the same arguments. Both cached results must
+be equal to the original result. The test fails if the fixture did not
+replace `dzrf`, because the original function has no `__wrapped__`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_slr_design_cache_returns_a_copy`
+
+**Checks:** A change to an array that the cached `dzrf` returned does not
+change the stored pulse.
+
+**How:** The test calls the cached `dzrf` with the excitation arguments and
+adds 1 to the first sample of the result. It calls the cached `dzrf` again
+with the same arguments. The second result must be equal to the first result
+before the change.
+
+**Assumptions:** None beyond the file's assumptions.
