@@ -1,11 +1,11 @@
 # Scanner test plan: `vb-spin-echo` column spin echo with readout
 
-Status (2026-09-16): simulator tests S1, S2, S3, S4, S5, S6 and S11 passed, S9
-passed for the bw260 versions, and S12 is recorded. S7 is not possible
+Status (2026-09-16): simulator tests S1, S2, S3, S4, S5, S6, S9, S10 and S11
+passed, and S12 is recorded. S7 is not possible
 in the simulator: POET locks the slice thickness, the readout FOV and the phase
 FOV to the FOV definition, so the UI cannot scale any gradient. S8 is
-conditional: run it only before a design that sets NOPOS or NOROT to 1. The other
-tests are not run yet.
+conditional: run it only before a design that sets NOPOS or NOROT to 1. The
+scanner tests are not run yet.
 
 In the IDEA simulator, a UI shift along the table axis (H/F) cannot be tested:
 POET applies it as a table move, not as a shift of the FOV. The simulator tests
@@ -358,9 +358,20 @@ sagittal): pass.
 
 The simulator plays ideal gradients. With no margin at the pulse ends, a
 gradient delay on the scanner puts the ends of each pulse on the ramps: scanner
-tests 4 and 7 cover this. Only the bw260 versions are simulated so far: repeat
-the `_INF` part of this check on the S10 runs of the other bandwidths, which
-have other readout ramps and ADC durations.
+tests 4 and 7 cover this.
+
+The S10 runs (all six versions, transverse, isocenter) also pass. The RF timing
+is the same in every version. Around the ADC:
+
+| Bandwidth | Frequency/phase event | Readout flat top |
+|---|---|---|
+| 100 Hz/pixel | from 8 µs before to 8 µs after | 8 µs before, 28 µs after |
+| 260 Hz/pixel | from 6 µs before to 4 µs after | 6 µs before, 14 µs after |
+| 400 Hz/pixel | from 3 µs before to 8.2 µs after | 3 µs before, 8.2 µs after |
+
+The gradient is constant over every RF pulse and ADC (spread 0.0000 %), and the
+other axes are 0. At 400 Hz/pixel the ADC starts only 3 µs after the readout
+flat top, the smallest margin of any version (scanner test 4).
 
 The frequency/phase event starts while the select gradient (or the readout) is
 still on its ramp. If the DSP accumulates phase from the start of that event,
@@ -411,7 +422,10 @@ RF pulse or ADC itself.
 The other shifted runs of S2 and S4 (cases 1, 2, 3 and the extra case 3 run,
 S4 case 2, and the 3 mm cases 1 and 2) also give centre 0.000 mm, echo sample
 256.000 and 0.000 px. The 3 mm FWHM is 2.834 × 3.073 mm (R × S). The FWHM
-matches the design values (4.7 × 5.1 mm and 2.8 × 3.1 mm).
+matches the design values (4.7 × 5.1 mm and 2.8 × 3.1 mm). At isocenter, the six
+S10 runs give centre 0.000 mm, 0.000 px, echo phase −90.0°, and the same FWHM at
+every bandwidth (4.721 × 5.121 mm and 2.833 × 3.073 mm); the echo sample is
+255.999 at 100 Hz/pixel and 256.000 at 260 and 400 Hz/pixel.
 
 The zero errors follow from how S6 is built: the offsets come from the P/R/S
 shifts, which S2 found consistent with the UI position. As a control, offsets
@@ -491,8 +505,13 @@ samples, `ushAcquisition` 0 to 9 in order, every other counter 0, and
 position and quaternion follow the UI in every S2 run. The `3mm_bw260` runs of
 S2 give the same sample count, counters and `ushKSpaceCentreColumn` 256, but
 none of them is a transverse run at isocenter. The scan headers have no dwell
-time field; the protocols of both versions give `alDwellTime` 7500 ns. The other
-four versions are not checked yet (S10 runs).
+time field; the protocols of both versions give `alDwellTime` 7500 ns.
+
+Result for all six versions (2026-09-16, S10 runs, transverse, isocenter):
+pass. Each has 10 ADC headers with 512 samples, `ushAcquisition` 0 to 9 in
+order, every other counter 0, `ushKSpaceCentreColumn` 256, no cut-off, readout
+off-centre 0, and the same flags as above. The protocols give `alDwellTime`
+19500, 7500 and 4900 ns for 100, 260 and 400 Hz/pixel.
 
 **Centre column: 256, and the echo is on it.** In every S2, S3 and S4 run, all
 10 ADC headers give `ushKSpaceCentreColumn` 256: 0-based, over the 512
@@ -500,7 +519,9 @@ oversampled samples. From the played readout gradient (its area from the 90°
 centre, with the sign inverted at the 180° centre, at each sample taken at the
 middle of its dwell interval), k = 0 falls on sample 256.000 in the first and
 last ADC of case 0, S4 case 1 and the 3 mm case 1, 9999.75 µs after the 180°
-centre. The header and the echo agree, so `_header_centre_column` in
+centre. In the S10 runs, k = 0 is on sample 255.999 at 100 Hz/pixel (9999.74 µs)
+and 255.979 at 400 Hz/pixel (9999.85 µs), for both widths: the ADC delay is
+rounded to whole µs, which the unit test allows (0.5 µs). The header and the echo agree, so `_header_centre_column` in
 `tests/physics/test_spin_echo.py` (N/2) is right. The sequence always puts the
 echo on N/2, so these runs cannot show whether the interpreter derives the value
 from the echo or always writes N/2; only a `.seq` file with the echo elsewhere
@@ -520,6 +541,22 @@ Simulate all six versions at isocenter. Record the dwell time in each ADC
 header and any preparation error, in particular for the 400 Hz/pixel versions
 (4.9 µs dwell). A refusal here should also happen on the scanner, if the
 simulator uses the scanner's system configuration.
+
+Result (2026-09-16): pass. All six versions prepared and simulated with no
+error or warning. The scan headers have no dwell time field, so the dwell time
+is from the protocol (`sRXSPEC.alDwellTime[0]`).
+
+| Bandwidth | Dwell time | ADC duration (`_INF`) | Readout prephaser, readout (peak, played) |
+|---|---|---|---|
+| 100 Hz/pixel | 19500 ns | 9984.0 µs | 19.84 mT/m, 4.71 mT/m |
+| 260 Hz/pixel | 7500 ns | 3840.0 µs | 19.95 mT/m, 12.23 mT/m |
+| 400 Hz/pixel | 4900 ns | 2508.8 µs | 19.96 mT/m, 18.72 mT/m |
+
+Each ADC duration is 512 dwell times. In every version the played gradients match
+the `.seq` file (plateaus within 0.001 %, all 10 TRs), and the ADC window in
+`_ADC` starts and ends where the `.seq` file puts it (on its 1 µs raster: the
+400 Hz/pixel ADC ends 0.2 µs later). No refusal in the simulator does not prove
+that the scanner accepts 4.9 µs: scanner test 3 still checks it.
 
 ### S11. RF amplitude scaling
 
@@ -580,8 +617,14 @@ gradients.
 The PNS level is highest when the crushers play on X (phase encode R>>L, and
 coronal, where R is −X). In the double-oblique case, Z carries parts of all
 three logical gradients and goes above the 20 mT/m and 50 T/m/s cap of each
-logical axis. Only `5mm_bw260` is simulated; the 3 mm crushers and slice
-rephaser stay at 20 mT/m for longer (scanner test 16, item 6).
+logical axis.
+
+In the S10 runs (transverse, isocenter), every version reports no stimulation.
+The relative PNS level (threshold / limit) hardly changes with bandwidth:
+0.540 / 0.432, 0.541 / 0.433 and 0.541 / 0.433 for `5mm` at 100, 260 and
+400 Hz/pixel, and 0.551 / 0.441, 0.552 / 0.442 and 0.553 / 0.442 for `3mm`. The
+3 mm crushers and slice rephaser stay at 20 mT/m for longer (scanner test 16,
+item 6).
 
 ## Where each test runs
 
@@ -589,7 +632,7 @@ rephaser stay at 20 mT/m for longer (scanner test 16, item 6).
 |---|---|---|
 | 1. Load and geometry | Load, geometry fields, locked FOV fields (S1, S7) | Whether the scanner UI locks the same FOV fields; repeat the load if the scanner's interpreter build differs |
 | 2. RF power, B1, SAR | RF amplitude scaling (S11) | SAR and B1+rms prediction, flip-angle check |
-| 3. ADC dwell | Dwell in the header, preparation errors (S10) | Confirm the accepted dwell on hardware |
+| 3. ADC dwell | Dwell in the protocol, ADC timing, no preparation error at 4.9 µs (S10) | Confirm the accepted dwell on hardware |
 | 4. Echo formation | Nominal ADC and gradient timing as played (S1, S6); echo on sample 256 (0-based) of 512 with ideal gradients (S9) | Gradient delay, eddy currents, amplitude and phase stability |
 | 5. Receive filter | None | All |
 | 6. Crushers | Crusher areas as played (S1); in the simulator the UI cannot scale them (S7) | Residual signal outside the column |
@@ -603,7 +646,7 @@ rephaser stay at 20 mT/m for longer (scanner test 16, item 6).
 | 14. Gradient load, PNS | Simulator messages, physical waveforms (S12) | Real PNS, heating, acoustic noise |
 | 15. Raw data | Counters, samples, centre column, flags (S9) | Twix export, dwell time in the raw data, and that the scanner does not average the ADCs |
 | 16. Width comparison | Items 3 and 6 (S1, S12) | Signal, SNR, measured widths, leakage |
-| 17. Bandwidth comparison | Item 3 (S10) | SNR, echo position, sharpness, filter |
+| 17. Bandwidth comparison | Item 3 (S10); echo sample and PNS level for each bandwidth (S9, S12) | SNR, echo position, sharpness, filter |
 
 ## Scanner tests
 
@@ -637,6 +680,8 @@ Pass when the scanner runs the protocols without clipping or refusing them, and 
 
 Pass when all three bandwidths run with the expected dwell times, or the shortest accepted dwell is known.
 
+In the simulator (S10), all three bandwidths prepared and ran with no error, with dwell times 19500, 7500 and 4900 ns. The scan headers have no dwell time field: take it from the protocol in the raw data.
+
 ### 4. Echo formation and timing
 
 1. In the uniform phantom, run each bandwidth. Each run acquires 10 averages.
@@ -645,6 +690,8 @@ Pass when all three bandwidths run with the expected dwell times, or the shortes
 4. Check the echo phase and amplitude from one repetition to the next.
 
 Pass when the echo is within one sample of sample 257 at 100 Hz/pixel, the shifts are consistent with one gradient delay, and amplitude and phase are stable.
+
+With ideal gradients (S9, S10 runs), k = 0 is on 0-based sample 255.999 at 100 Hz/pixel, 256.000 at 260 Hz/pixel and 255.979 at 400 Hz/pixel: take these as the zero-delay positions when you estimate the delay. At 400 Hz/pixel the ADC starts 3 µs after the readout flat top (S5), so a gradient delay above about 3 µs puts its first samples on the ramp.
 
 ### 5. Receive filter and oversampling
 
@@ -767,7 +814,7 @@ Run the three bandwidths of one width one after the other, with the same phantom
 
 1. **SNR.** Expected relative SNR 1, 0.62 and 0.50 at 100, 260 and 400 Hz/pixel (SNR ∝ 1/√bandwidth). Record the measured SNR of each profile.
 2. **Echo position.** Compare the echo shifts from test 4, and the gradient delay they imply.
-3. **Dwell acceptance.** Record the result of test 3 for 400 Hz/pixel.
+3. **Dwell acceptance.** Record the result of test 3 for 400 Hz/pixel. The simulator accepted 4.9 µs (S10).
 4. **Profile sharpness.** Compare the edge width along the profile from test 8. At 100 Hz/pixel the 10 ms ADC is short against the T2* of water, so little blurring is expected at any of the three.
 5. **Chemical shift.** If test 13 is done, compare the fat shift along the readout with 4.2, 1.6 and 1.05 pixels.
 6. **Filter roll-off.** Compare the noise spectra from test 5.
@@ -788,14 +835,14 @@ for example `5mm_bw260`.
 | S2 | 5mm_bw260 (cases 0 to 4b); 3mm_bw260 (cases 1 and 2) | 2026-09-16 | As S1 | Pass (every case) | Case 0 (transverse, isocenter): P/R/S shift 0 on every event; frequency 0 everywhere; `_INF` event rows the same as S1. Case 1 (transverse, dCor 10 mm): P/R/S 0 / −182860.70 / 0 (R −10 mm) on all 61 frequency/phase events; `Freq/Phase` unchanged; every waveform file the same as case 0, bit for bit, including `_NC1`, `_RFP` and `_RP2`. Calculated 90° / 180° / ADC offset (Hz), case 1: 0 / −2000 / 0. Case 2: a transverse H/F shift became a table move in POET, so case 2 used a sagittal orientation: dSag 10 mm gave P/R/S 0 / 0 / −182860.70 (S −10 mm) on every event of the 90°, 180° and ADC and on the first block; waveform files the same as the sagittal isocenter run; calculated offsets −2000 / 0 / 0 Hz. Case 3 (dSag 20 mm; entered as −20 mm in POET): P/R/S +365721.41 / 0 / 0 (P +20 mm); offsets 0 / 0 / +10417 Hz. Extra case 3 run (dSag −10 mm; entered as +10 mm): P −10 mm; offsets 0 / 0 / −5208 Hz. Case 4a (dSag 7, dCor 13 mm, not the planned 13 and 7): P/R/S +128002.49 / −237718.91 / 0 (+7 / −13 mm); offsets 0 / −2600 / +3646 Hz. Case 4b (sagittal, dSag 11, dCor 7 mm): P/R/S 0 / −128002.49 / −201146.77 (0 / −7 / −11 mm); offsets −2200 / −1400 / 0 Hz. 3 mm (`dThickness` and `dPhaseFOV` 3.0 mm): case 1 R −10 mm, offsets 0 / −3333 / 0 Hz, waveforms as in the `3mm_bw260` `.seq` file (plateaus within 0.001 %); case 2 (sagittal) S −10 mm, offsets −3333 / 0 / 0 Hz, waveform files the same as the 3 mm sagittal isocenter run. In cases 3 to 4b and the 3 mm runs, `Freq/Phase` and the other `_INF` event rows were the same as in the unshifted run, and the ADC headers gave the stored position. Table position (`lPtabAbsStartPosZ`) 0 in every run. Simulations with `/RFP+` (and `/MDH+` from case 2). |
 | S3 | 5mm_bw260 (every orientation); 3mm_bw260 (sagittal) | 2026-09-16 | As S1 | Pass | Transverse (S1), sagittal (S2 case 2 references), coronal, T>C 20°, T>C 20° >S 15°, in-plane 30°, phase encode R>>L (in-plane 90°), and an extra in-plane 180°. Every physical axis matches the `_INF` matrix applied to the `.seq` gradients within 0.23 µT/m (plateaus within 0.001 %), all 10 TRs, no timing change; one matrix in every block that plays an event. Matrices in the S3 section. ADC header quaternions: transverse (0.707, 0, 0, 0.707), sagittal (0.5, 0.5, 0.5, 0.5), coronal (0.707, −0.707, 0, 0), T>C 20° (0.696, 0.123, −0.123, 0.696), T>C 20° >S 15° (0.706, 0.031, −0.213, 0.674), in-plane 30° (0.866, 0, 0, 0.5), R>>L (1, 0, 0, 0), in-plane 180° (0.707, 0, 0, −0.707). |
 | S4 | 5mm_bw260 | 2026-09-16 | As S1 | Pass | Case 1 (double-oblique T>C 20° >S 15°, in-plane 30°; dSag 13, dCor 7): P/R/S +7.049 / −11.665 / +5.677 mm, within 0.00004 % of the rule; offsets 90° +1135 Hz, 180° −2333 Hz, ADC +3671 Hz; gradients match the rotated `.seq` file within 0.19 µT/m. Case 2 (phase encode R>>L, dSag 10): P/R/S 0 / −10 / 0 mm; 180° −2000 Hz, ADC 0; waveforms the same as the S3 swap run. A first case 2 run at in-plane 120° (P/R/S −5.000 / −8.660 / 0 mm) was replaced. PNS "No stimulation" (0.464 and 0.468). |
-| S5 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass | All 12 runs of S1 and S2. Frequency/phase event: from 10 µs before to the end of each RF pulse, from 6 µs before to 4 µs after each ADC. RF pulses fill the select flat tops exactly; ADC 6 µs and 14 µs inside the readout flat top. Gradient over every RF pulse and ADC constant (spread 0.0000 %), other axes 0. |
-| S6 | 5mm_bw260 (S2 cases 0, 4a, 4b; S4 case 1) | 2026-09-16 | As S1 | Pass | `scripts/idea_sim_s6.py`. Column center error: 0.000 mm on R and S in every case, both offset-phase timings. FWHM: 4.721 to 4.722 mm (R), 5.120 to 5.121 mm (S). Echo sample 256.000; spin at the UI position at 0.000 px. Echo phase (from zSet / from the event): case 0 −90.0 / −90.0°, 4a +23.3 / +49.0°, 4b −20.1 / −18.0°, S4 case 1 +73.8 / +101.6°. Control: offsets 5 % too large move the S4 case 1 column by 5 % of its shift. |
+| S5 | All six | 2026-09-16 | As S1 | Pass | All 12 runs of S1 and S2, and the six S10 runs. Frequency/phase event: from 10 µs before to the end of each RF pulse, from 6 µs before to 4 µs after each ADC. RF pulses fill the select flat tops exactly; ADC 6 µs and 14 µs inside the readout flat top (bw260), 8 and 28 µs (bw100), 3 and 8.2 µs (bw400). Gradient over every RF pulse and ADC constant (spread 0.0000 %), other axes 0. |
+| S6 | 5mm_bw260 (S2 cases 0, 4a, 4b; S4 case 1); all six at isocenter | 2026-09-16 | As S1 | Pass | `scripts/idea_sim_s6.py`. Column center error: 0.000 mm on R and S in every case, both offset-phase timings. FWHM: 4.721 to 4.722 mm (R), 5.120 to 5.121 mm (S). Echo sample 256.000; spin at the UI position at 0.000 px. Echo phase (from zSet / from the event): case 0 −90.0 / −90.0°, 4a +23.3 / +49.0°, 4b −20.1 / −18.0°, S4 case 1 +73.8 / +101.6°. Control: offsets 5 % too large move the S4 case 1 column by 5 % of its shift. S10 runs: centre 0.000 mm, 0.000 px, same FWHM at every bandwidth. |
 | S7 | All | 2026-09-16 | As S1 | Not possible | Gradients that the UI scales: none. POET locks the slice thickness, the readout FOV and the phase FOV to the FOV definition; an entered value reverts at once. |
 | S8 | | | | Conditional: not needed for the current design | Run only before a design that sets NOPOS or NOROT to 1. |
-| S9 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass for the bw260 versions; bw100 and bw400 not run | ushKSpaceCentreColumn: 256 (0-based, of 512) in every run, and k = 0 of the played gradients on sample 256.000. Ten ADC headers, 512 samples, `ushAcquisition` 0 to 9, other counters 0; an 11th header with 0 samples and `ACQEND`. Dwell 7500 ns (protocol). Flags: `ONLINE`; `FIRSTSCANINSLICE` first; `LASTSCANINSLICE`, `LASTSCANINMEAS`, `PHASEFFT` last; bit 19 (`SWAPPED`) with phase encode R>>L. The `.mdh` scan headers match `_INF`. |
-| S10 | | | | | Dwell times: |
+| S9 | All six | 2026-09-16 | As S1 | Pass | ushKSpaceCentreColumn: 256 (0-based, of 512) in every run, and k = 0 of the played gradients on sample 256.000 (bw260), 255.999 (bw100), 255.979 (bw400). Ten ADC headers, 512 samples, `ushAcquisition` 0 to 9, other counters 0; an 11th header with 0 samples and `ACQEND`. Dwell 19500, 7500, 4900 ns (protocol). Flags: `ONLINE`; `FIRSTSCANINSLICE` first; `LASTSCANINSLICE`, `LASTSCANINMEAS`, `PHASEFFT` last; bit 19 (`SWAPPED`) with phase encode R>>L. The `.mdh` scan headers match `_INF`. |
+| S10 | All six | 2026-09-16 | As S1 | Pass | Dwell times: 19500 ns (bw100), 7500 ns (bw260), 4900 ns (bw400), from the protocol; ADC durations 9984.0, 3840.0, 2508.8 µs. No preparation error or warning. Gradients and ADC timing match each `.seq` file. PNS "No stimulation". |
 | S11 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass | Reference voltage: 250 V; V/Vref 90° / 180°: 0.517 / 1.940 (expected 0.520 / 1.941), from the root-sum-of-squares of the two channels (peaks 61 and 114 V, 230 and 427 V). Channel 1 / channel 0 amplitude 1.86 to 1.87, phase +130°. |
-| S12 | 5mm_bw260 | 2026-09-16 | As S1 | Recorded: no messages | Transverse, double-oblique and the other S3 orientations. No stimulation, gradient-limit or duty-cycle message; gradient amplitude and slew rate checks passed (limits 80 mT/m, 200 T/m/s); PNS "No stimulation". Relative PNS level (threshold / limit): transverse 0.541 / 0.433, double-oblique 0.555 / 0.444, highest coronal 0.606 / 0.485. Double-oblique peak on Z: 22.91 mT/m, 57.3 T/m/s. |
+| S12 | 5mm_bw260 (orientations); all six (transverse) | 2026-09-16 | As S1 | Recorded: no messages | Transverse, double-oblique and the other S3 orientations. No stimulation, gradient-limit or duty-cycle message; gradient amplitude and slew rate checks passed (limits 80 mT/m, 200 T/m/s); PNS "No stimulation". Relative PNS level (threshold / limit): transverse 0.541 / 0.433, double-oblique 0.555 / 0.444, highest coronal 0.606 / 0.485. Double-oblique peak on Z: 22.91 mT/m, 57.3 T/m/s. All six versions, transverse: 0.540 to 0.553 / 0.432 to 0.442. |
 
 ### Scanner
 
