@@ -1,6 +1,6 @@
 # Plan: wall crossings of the column in the ACR phantom
 
-Status: not started. No phase is merged.
+Status: Phase A1 in review.
 
 Goal: add the command `vb-wall-crossings`. For each run, the command computes
 where the column line crosses the walls and end faces of the ACR phantom. For a
