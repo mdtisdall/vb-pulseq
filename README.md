@@ -68,7 +68,8 @@ The PNS prediction card runs the SAFE peripheral nerve stimulation model
 each axis, as a percent of the stimulation limit, with a chart against time.
 Each lane of the chart has every sample above 0.01 %, up to 100,000 points.
 Give the scanner's gradient `.asc` file with `--gradient-asc PATH`. The file is
-confidential: keep it outside this repository. Without the file, the card uses
+confidential: put it in `data/`, which git-ignores `.asc` files (see
+[data/README.md](data/README.md)). Without the file, the card uses
 pypulseq's example hardware, which is not a real scanner, and says so. A peak
 at or above 100 % is shown in the card and does not change the exit code.
 When the sequence has a TR definition and is longer than one TR, a button on

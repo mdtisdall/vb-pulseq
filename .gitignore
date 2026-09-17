@@ -16,3 +16,6 @@ __pycache__/
 
 # Generated review reports
 *.report.html
+
+# Siemens gradient system files (confidential), see data/README.md
+data/*.asc
