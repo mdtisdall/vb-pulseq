@@ -23,7 +23,8 @@ slice-thickness ramps.
 `vb-spin-echo` writes six versions: column width 5 mm or 3 mm, each with
 readout bandwidth 100, 260 or 400 Hz/pixel. Unless a test says otherwise, run
 it with the 260 Hz/pixel version of both widths. Test 16 compares the column
-widths and test 17 compares the bandwidths.
+widths and test 17 compares the bandwidths. Run the tests in three sessions,
+in the order in [Test order](#test-order).
 
 All gradients are capped at 20 mT/m and 50 T/m/s, below the 32 mT/m and
 130 T/m/s hardware limits. The cap limits the readout bandwidth to about
@@ -160,6 +161,47 @@ The S tests are in [simulator-test-plan.md](simulator-test-plan.md).
 | 15. Raw data | Counters, samples, centre column, flags (S9) | Twix export, dwell time in the raw data, and that the scanner does not average the ADCs |
 | 16. Width comparison | Items 3 and 6 (S1, S12) | Signal, SNR, measured widths, leakage |
 | 17. Bandwidth comparison | Item 3 (S10); echo sample and PNS level for each bandwidth (S9, S12) | SNR, echo position, sharpness, filter |
+
+## Test order
+
+The tests are numbered by topic. Run them in three sessions, in this order: the
+tests that can stop or change the others first, then runs grouped by column
+position so that each position is prescribed once. Tests 16 and 17 mostly
+compare data from the other tests.
+
+### Before the first session
+
+- To do: a script that computes where the column line crosses the phantom's walls and end faces, for tests 10 and 11. Check it against the product images.
+- To do: the edge fit with the shape that S6 predicts (test 7), for the coarse wall scans.
+
+### Session 1: checks that can change the plan, and the uniform section
+
+1. **Setup.** Place and level the phantom, set the landmark, acquire the localizer and the product images with distortion correction off, and record the scanner, software and interpreter versions.
+2. **Test 1.** It decides whether test 9 has an H/F step, whether the shifts in test 11 need an H/F component, and whether test 12 is possible.
+3. **Test 2.** Every later run uses the calibration. Do the flip-angle steps with one version (5 runs), then set the calibrated reference voltage again.
+4. **All six versions across the uniform section** (transverse, ACR slice 7), 400 Hz/pixel first, so that a dwell refusal shows before the other runs. The 6 runs (about 5 minutes) give the data for test 3, test 4, test 8 steps 1–3, test 14 (every version runs), test 16 item 1 and test 17 items 1, 2 and 4.
+5. **Test 15.** Export the first run and open it before you continue.
+6. **Same position:** test 9 step 3 (readout shifts of ±20 mm) and test 8 step 4 (20 mm shift, then in-plane 180°).
+7. **Sagittal:** test 5 (noise only, 400 and 100 Hz/pixel), then test 6 for both widths, with the one-slab positions if there is signal.
+
+Before session 2: compute the filter response (test 5), which test 8 divides by. Measure the echo positions (test 4) and the diameters (test 8).
+
+### Session 2: widths and wall positions
+
+8. **Ramp pilot (test 7).** Set the landmark to ACR slice 1. For each width, run transverse and coronal with phase encode H>>F. Set the landmark back to slice 7.
+9. **Test 7, fine wall scans:** phase-encode and slice axis for each width. A fine scan takes 28 minutes (5 mm) or 34 minutes (3 mm), about 2 hours for all four. If time is short, run one fine scan, and compare it with the edge fit and the ramps before the others.
+10. **Test 9 steps 1–2:** the opposite walls, with coarse steps (about 14–18 minutes each).
+
+Before session 3: fit the edges, compare the widths with the ramps (test 7), and compute the wall midpoints and separations (test 9). If test 9 fails, stop: tests 10 and 11 would fail for the same reason, and a fix with NOPOS = 1 needs S8 first.
+
+### Session 3: rotation, and the conditional and optional tests
+
+11. **Test 10:** in each orientation, a centred run and two shifted runs. The in-plane rotation and the phase-encode swap are sagittal.
+12. **Test 11.**
+13. **Test 12:** only if test 1 found that the UI can change the FOV.
+14. **Test 13:** optional, with a separate fat/water phantom, so last.
+
+Then complete tests 16 and 17 from the data, and choose the column width and bandwidth.
 
 ## Scanner tests
 
