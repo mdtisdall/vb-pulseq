@@ -39,6 +39,36 @@ def test_asc_file_with_the_example_parameters(default_seq, example, write_gradie
     np.testing.assert_allclose(p.norm, example.norm, rtol=1e-9)
 
 
+def test_asc_file_that_includes_the_pns_parameters(default_seq, example, write_gradient_asc):
+    path = write_gradient_asc(split=True)
+    p = pns.pns_prediction(default_seq, path)
+    assert p.reason is None
+    assert p.hardware == "MP_GPA_TEST"
+    assert p.asc_file == path.name
+    np.testing.assert_allclose(p.norm, example.norm, rtol=1e-9)
+
+
+def test_asc_file_with_a_missing_include(write_gradient_asc):
+    path = write_gradient_asc(split=True)
+    safety = path.with_name(f"{path.stem}_GSWD_SAFETY.asc")
+    safety.unlink()
+    with pytest.raises(FileNotFoundError, match=f"{path.name} includes {safety.name}"):
+        pns.read_gradient_asc(path)
+
+
+def test_included_fields_replace_fields_with_the_same_name(tmp_path):
+    (tmp_path / "inc.asc").write_text('a.b[1] = 3\nc = "new"\n')
+    main = tmp_path / "main.asc"
+    main.write_text('a.b[0] = 1\na.b[1] = 2\nc = "old"\n$INCLUDE inc.asc\n')
+    assert pns.read_gradient_asc(main) == {"a": {"b": {0: 1, 1: 3}}, "c": "new"}
+
+
+def test_hardware_name():
+    assert pns.hardware_name({"asCOMP": {0: {"tName": "GPAK2309"}}}) == "GPAK2309"
+    assert pns.hardware_name({"asCOMP": {"tName": "MP_GPA_TEST"}}) == "MP_GPA_TEST"
+    assert pns.hardware_name({}) == "unknown"
+
+
 def test_prediction_scales_with_the_stimulation_limit(default_seq, example, write_gradient_asc):
     p = pns.pns_prediction(default_seq, write_gradient_asc(limit_scale=0.1))
     assert p.peak == pytest.approx(10 * example.peak, rel=1e-9)

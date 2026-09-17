@@ -1932,7 +1932,10 @@ file, it uses pypulseq's example hardware, which is not a real scanner.
 
 The real `.asc` files are confidential, so the tests write a test `.asc` file
 with the PNS parameters of pypulseq's example hardware. The stimulation limits
-and thresholds in it can be multiplied by a scale factor.
+and thresholds in it can be multiplied by a scale factor. The test file can
+also have the layout of a scanner file: a main file with an `ASCCONV` block,
+CRLF line ends and the name in `asCOMP[0].tName`, which includes a
+`_GSWD_SAFETY.asc` file with the PNS parameters under `GradPatSup.Phys.PNS`.
 
 The vb-spin-echo tests use the default version with one TR.
 
@@ -1979,6 +1982,62 @@ all-axes curve must be equal to the example hardware curve within a relative
 
 - The test file has only the fields that pypulseq's `.asc` reader needs for
   PNS. A real file has many more fields, in the same format.
+
+#### `test_asc_file_that_includes_the_pns_parameters`
+
+**Checks:** A main `.asc` file that includes the PNS parameters from a second
+file with `$INCLUDE` gives the same prediction as the example hardware, and
+the hardware name in `asCOMP[0].tName`.
+
+**How:** The test writes a test `.asc` file with the scanner layout and scale
+factor 1, and runs the prediction with the main file. There must be no reason,
+the hardware name must be the name in the main file, and the file name must be
+the name of the main file. The all-axes curve must be equal to the example
+hardware curve within a relative 10⁻⁹.
+
+**Assumptions:**
+
+- The layout is the layout of the `MP_GradSys_K2309_2250V_951A_XR_AS82.asc`
+  files from the XA60 IDEA installation: the `$INCLUDE` line names a file in
+  the same directory, without quotes. Other software versions are not tested.
+
+#### `test_asc_file_with_a_missing_include`
+
+**Checks:** When a file that `$INCLUDE` names is not there, reading the `.asc`
+file stops with an error that names both files.
+
+**How:** The test writes a test `.asc` file with the scanner layout, deletes
+the `_GSWD_SAFETY.asc` file, and reads the main file. It must raise
+`FileNotFoundError` with a message that has the main file name and the
+included file name.
+
+**Assumptions:** None.
+
+#### `test_included_fields_replace_fields_with_the_same_name`
+
+**Checks:** The fields of an included file are merged into the fields of the
+main file, and a field in both files gets the value of the included file.
+
+**How:** The test writes a main file with `a.b[0] = 1`, `a.b[1] = 2`,
+`c = "old"` and a `$INCLUDE` line, and an included file with `a.b[1] = 3` and
+`c = "new"`. The fields read must be `a.b[0] = 1`, `a.b[1] = 3` and
+`c = "new"`.
+
+**Assumptions:**
+
+- In the real files, the `$INCLUDE` line is the last field of the main file,
+  so the included values are the last values, as in the file order. A field
+  after a `$INCLUDE` line that is also in the included file is not tested.
+
+#### `test_hardware_name`
+
+**Checks:** The hardware name comes from `asCOMP[0].tName` (a scanner file) or
+`asCOMP.tName`, and is "unknown" without either.
+
+**How:** The test gives the name function the fields for each of the three
+cases and checks the name.
+
+**Assumptions:** None.
 
 #### `test_prediction_scales_with_the_stimulation_limit`
 
