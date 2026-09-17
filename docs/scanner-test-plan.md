@@ -89,16 +89,15 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 
 ## Scanner setup
 
-- Record: scanner model and software version, Pulseq interpreter version, coil, `.seq` file git commit.
+- Record: scanner model and software version, Pulseq interpreter version, coil (Head/Neck 20) and its selected elements, `.seq` file git commit.
 - **To do: get the gradient coil hardware file (`.asc`) from the Prisma (XA60).** The offline PNS check (SAFE model, pypulseq `Sequence.calculate_pns`) needs it. Without it, the check can use only an example scanner.
   - Location on an NX-platform host (XA60 is an NX release), from the [safe_pns_prediction README](https://github.com/filip-szczepankiewicz/safe_pns_prediction): `...\MIDEA\NX***\Config\MriProduct\Measurement\InitMeas\MP_GPA_*.asc`. The README does not give the drive prefix or the full `NX***` folder name: confirm both on the scanner. If the folder is not there, search the host for `MP_GPA_*.asc`.
   - Older Windows software (VB to VE, n4 platform) keeps the file in `...\n4\pkg\MrServers\MrMeasSrv\Config\InitMeas\`. Do not use a file copied from a scanner with other software.
   - The file name suffix identifies the gradient system. Run `imprint` on the console to find which `MP_GPA_*` file applies. pypulseq gives `MP_GPA_K2309_2250V_951A_AS82.asc` as an example name for a Prisma.
   - If you cannot copy the file from the host, request the parameters on the MAGNETOM forum.
   - The file is Siemens-confidential. Put it in `data/` (see `data/README.md`), which git-ignores `.asc` files, and do not commit it. Record its file name and the `imprint` output.
-- Phantom: the ACR large MRI phantom in the head coil (see [Phantom](#phantom)). Optional: a fat/water phantom for test 13.
-- Acquire a product sagittal localizer. Also acquire product 2D images with 0.5 mm pixels or smaller, with distortion correction off: transverse at ACR slices 1 and 7, and sagittal and coronal through the phantom's axis. The tests take wall, ramp and bubble positions from these images. Distortion correction off gives the product images the same gradient non-linearity as the column, so a difference between them comes from the interpreter.
-- Unless a test says otherwise, place the column in a transverse orientation at ACR slice 7, at isocenter in L/R and A/P, with the readout direction R>>L and the phase-encode direction A>>P.
+- Phantom and coil: the ACR large MRI phantom (see [Phantom](#phantom)) in the Siemens Head/Neck 20 coil. At the start of each session, load, align and landmark it (see [Loading, alignment and landmark](#loading-alignment-and-landmark)), then acquire the reference images and measure the phantom (see [Reference images and measurements](#reference-images-and-measurements)). Optional: a fat/water phantom for test 13.
+- Unless a test says otherwise, place the column in a transverse orientation at Head 0 (ACR slice 7 after the landmark), Left 0, Anterior 0, with the readout direction R>>L and the phase-encode direction A>>P.
 - Set the H/F position of the phantom with the landmark (a table move), not with a UI shift, unless test 1 shows that the scanner applies a UI shift along H/F.
 - Use the same position, adjustments and receive coil for all versions, so that the comparisons in tests 16 and 17 are valid.
 - Reconstruction for the profile: Fourier transform of the 512 samples, then keep the central 256 pixels (the encoded 128 mm). The phantom is 190 mm across, more than 128 mm: tests 5, 8, 9, 10 and 11 use all 512 pixels (256 mm).
@@ -108,10 +107,17 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
 
 From the [ACR Large Phantom Guidance](https://mriquestions.com/uploads/3/4/5/7/34572113/largephantomguidance.pdf):
 an acrylic cylinder, inside diameter 190 mm and inside length 148 mm, filled
-with 10 mM NiCl₂ and 75 mM NaCl. Place it as for ACR scans: "NOSE" anterior,
-"CHIN" toward the feet, the centre mark at the centre of the coil, centred L/R
-and A/P, and level (use the bubble level). ACR slice locations are 10 mm apart:
-slice 1 is at the CHIN end and slice 7 is 60 mm from it.
+with 10 mM NiCl₂ and 75 mM NaCl. The outside has the words "NOSE" and "CHIN",
+to orient it as a head, and an etched centre mark. ACR slice locations are
+10 mm apart: slice 1 is at the CHIN end, on the vertex of the crossed wedges,
+and slice 7 is 60 mm from it.
+
+![Sagittal section of the ACR phantom](images/scanner-test-plan/phantom-sagittal.svg)
+
+*Figure 1. Sagittal section through the phantom axis, as the console shows it
+(Head up, Anterior left), after the landmark on ACR slice 7. To scale for the
+walls; the positions of the internal parts are schematic. Take the real
+positions from the reference images.*
 
 Parts of the phantom that the tests use:
 
@@ -119,12 +125,12 @@ Parts of the phantom that the tests use:
 - **Inside walls.** The cylinder wall is 95 mm from the axis. Across a 5 mm column, its curve differs from a plane by 0.03 mm, so it is a sharp, flat edge when the column is parallel to the axis. The flat end faces are 74 mm from the centre.
 - **Slice-thickness ramps** in ACR slice 1: two crossed 1 mm slots, filled with the solution, at a 10:1 slope to the transverse plane. A column along R/L through a ramp shows its H/F profile 10 times longer along the readout.
 - **Low-contrast sheets** at ACR slices 8 to 11: thin plastic sheets that appear as dips in a profile along H/F.
-- **Bubble.** A bubble of a few cm³ is left in the phantom on purpose. It is at the top (anterior). Find it on the product images and keep wall scans and profile sums away from it.
+- **Bubble.** A bubble of a few cm³ is left in the phantom on purpose. It is at the top (anterior). Find it on the reference images and keep wall scans and profile sums away from it.
 
 Geometry that affects the tests:
 
 - **Symmetry.** In a transverse orientation the cross-section is a circle: an in-plane rotation, a phase-encode swap or a reversed readout does not change the profile of a centred column. In a sagittal or coronal orientation the cross-section is a 190 × 148 mm rectangle, and these changes are visible.
-- **Walls 95 mm off-centre.** Gradient non-linearity there moves the column a little. Compare with the product images with distortion correction off (see above).
+- **Walls 95 mm off-centre.** Gradient non-linearity there moves the column a little. Compare with the reference images with distortion correction off (see above).
 - **Readout band.** The 190 mm diameter fills ±95 mm of the ±128 mm oversampled band. A readout shift of more than about 30 mm moves a wall out of the band.
 - **Relaxation.** The NiCl₂ solution has shorter T1, T2 and T2* than water.
 
@@ -132,11 +138,86 @@ Column placements used by the tests (shifts as Head, Left, Anterior):
 
 | Use | Orientation | Column | Tests |
 |---|---|---|---|
-| Uniform section | Transverse, readout R/L | ACR slice 7, Left 0, Anterior 0 | 2, 4, 5 (step 4), 8, 16, 17 |
+| Uniform section | Transverse, readout R/L | Head 0 (ACR slice 7), Left 0, Anterior 0 | 2, 4, 5 (step 4), 8, 16, 17 |
 | Noise only | Sagittal, phase encode A>>P (readout H/F) | Left 110, Anterior 110: neither slab cuts the phantom | 5 |
 | Outside the column | Sagittal, readout H/F | Left 80, Anterior −80: both slabs cut the phantom, the column does not | 6 |
-| Walls | Sagittal, readout H/F | Step Left across ±95 mm (Anterior 0); step Anterior across ±95 mm (Left 0) | 7, 9 |
-| Ramps | Transverse (z width) or coronal with phase encode H>>F (y width), readout R/L | ACR slice 1, Anterior on a ramp | 7, 12 |
+| Walls | Sagittal, readout H/F | W1 and W2: step Left across +95 and −95 mm (Anterior 0). W3 and W4: step Anterior across −95 and +95 mm (Left 0). Sum Head −5 to +5 mm of each profile. | 7, 9 |
+| Ramps | Transverse (z width) or coronal with phase encode H>>F (y width), readout R/L | ACR slice 1 (landmark moved), Anterior on a ramp | 7, 12 |
+
+![Column placements in a transverse section](images/scanner-test-plan/column-placements.svg)
+
+*Figure 2. Column placements in a transverse section at Head 0, as the console
+shows it (Anterior up, patient Left on the right). To scale. A sagittal run is
+a column along H/F, so it shows as a point.*
+
+### Loading, alignment and landmark
+
+Do these steps at the start of each session. The planned commands
+`vb-wall-crossings` and `vb-edge-fit` accept only head first supine, and use
+positions relative to this landmark.
+
+![Loading the ACR phantom in the Head/Neck 20 coil](images/scanner-test-plan/phantom-loading.svg)
+
+*Figure 3. The ACR phantom in the Head/Neck 20 coil, side view, not to scale.*
+
+**Load**
+
+1. Keep the phantom in the scanner room before the session, so that it is at room temperature.
+2. Carry the phantom level. Do not shake it: the bubble breaks up into small bubbles that are hard to see on the images.
+3. Register the phantom as a patient, head first supine. Enter the weight that your site uses for phantoms, and record it. The SAR prediction of test 2 uses it.
+4. Put the posterior part of the Head/Neck 20 coil on the table, with its head end toward the bore. Remove the anterior part.
+5. If the site has an ACR phantom cradle for this coil, put it in the coil. If not, use pads.
+6. Put the phantom in the head part of the coil. "NOSE" is up (anterior). The "CHIN" end is toward the feet.
+
+**Align**
+
+7. Centre the phantom L/R and A/P in the coil. Align the etched centre mark with the centre of the head part along H/F.
+8. Put the bubble level on top of the phantom along H/F, then along L/R. Adjust the pads until the phantom is level in both directions.
+9. Put pads at the sides, so that the phantom cannot move or turn. Examine the level again.
+10. Put on the anterior part of the coil and lock it. Make sure that the console shows the coil.
+
+**Landmark**
+
+11. Align the laser with the etched centre mark. Landmark, and move the phantom to isocenter.
+12. Acquire a product localizer. On the sagittal image, find the crossed wedges at the CHIN end (figure 1). Their vertex is ACR slice 1. ACR slice 7 is 60 mm from it, toward the head.
+13. Measure the distance d from isocenter to ACR slice 7 along H/F (positive toward the head).
+14. If d is 2 mm or less, keep this landmark. If not, move the table out. Put a narrow tape mark across the top of the phantom, d from the centre mark (toward the head when d is positive). Align the laser with the tape mark, landmark again and move to isocenter.
+15. Acquire the localizer again. Make sure that ACR slice 7 is within 2 mm of Head 0.
+16. From now to the end of the session, do not move the table and do not landmark again, unless the test order says so. After a table move, acquire the reference images and do the measurements again.
+17. Wait at least 10 minutes after loading before a run whose signal a test compares, so that the solution is still. Acquire the reference images during this time.
+
+### Reference images and measurements
+
+The tests and the planned commands take the phantom position from these
+images. Distortion correction off gives the reference images the same gradient
+non-linearity as the column, so a difference between them comes from the
+interpreter.
+
+1. Select the head elements of the coil. If a protocol selects coil elements automatically, switch this off. Use the same elements for the reference images and for every column run. Record them.
+2. Acquire product 2D images with distortion correction off, 0.5 mm pixels or smaller, and slices 3 mm thick or thinner:
+   - sagittal through the phantom axis;
+   - coronal through the phantom axis;
+   - transverse at Head 0 (ACR slice 7);
+   - transverse at ACR slice 1, for the ramp pilot only.
+3. Read each position below as Head, Left and Anterior. For example, in the graphic slice positioning, put the centre of a thin slice on the feature and read the slice position. Use the same method in each session.
+4. Measure these values and write them in the [setup record](#setup-record):
+
+| Value | How to measure it | Used by |
+|---|---|---|
+| Phantom centre, Head | Midpoint of the two end faces, on the sagittal image | `vb-wall-crossings --phantom-centre` |
+| Phantom centre, Left | Midpoint of the two side walls, on the transverse image at Head 0 | `vb-wall-crossings --phantom-centre` |
+| Phantom centre, Anterior | Midpoint of the anterior and posterior walls, on the transverse image at Head 0 | `vb-wall-crossings --phantom-centre` |
+| Sagittal tilt | On the sagittal image, the Anterior position of the posterior wall at Head +50 and −50 mm. Tilt = atan((A at +50 − A at −50) / 100 mm). Positive when the head end is more anterior. | `vb-wall-crossings --phantom-tilt` (first value) |
+| Coronal tilt | On the coronal image, the Left position of the left wall at Head +50 and −50 mm. Tilt = atan((L at +50 − L at −50) / 100 mm). Positive when the head end is more to the left. | `vb-wall-crossings --phantom-tilt` (second value) |
+| Wall positions | Left of each side wall and Anterior of each A/P wall, on the transverse image at Head 0 | Centre of each wall scan (tests 7, 9); expected positions (test 9) |
+| Diameter | Distance between the side walls along the column line of test 8 | Test 8 |
+| Bubble | Head range, and depth below the anterior wall | W4 (test 9), test 10 |
+| Uniform section | Head range around Head 0 with no structure, on the sagittal and coronal images | `vb-edge-fit --region` |
+| ACR slice 1 | Head position; Anterior position of each ramp, on the transverse image at slice 1 | Ramp pilot (test 7) |
+
+5. If a tilt is more than 0.5°, move the table out, remove the anterior part of the coil and level the phantom again (from step 8 of the loading). Then do the landmark steps, the reference images and the measurements again. Over the 10 mm region that a wall scan sums, a tilt of 0.5° moves the wall by 0.09 mm. Over the 148 mm length of the phantom, it moves the wall by 1.3 mm.
+6. Make sure that the uniform section includes Head −5 to +5 mm. The low-contrast sheet of ACR slice 8 is 10 mm from Head 0. If the uniform section is shorter, record it and use a shorter region.
+7. Find out if the bubble is inside Head −5 to +5 mm at the anterior wall. If it is, record it: W4 (test 9) then needs another part of the uniform section, and its region depends on the readout direction (test 9 step 3).
 
 ## What the simulator covers
 
@@ -171,12 +252,12 @@ compare data from the other tests.
 
 ### Before the first session
 
-- To do: a script that computes where the column line crosses the phantom's walls and end faces, for tests 10 and 11. Check it against the product images.
+- To do: a script that computes where the column line crosses the phantom's walls and end faces, for tests 10 and 11. Check it against the reference images.
 - To do: the edge fit with the shape that S6 predicts (test 7), for the coarse wall scans.
 
 ### Session 1: checks that can change the plan, and the uniform section
 
-1. **Setup.** Place and level the phantom, set the landmark, acquire the localizer and the product images with distortion correction off, and record the scanner, software and interpreter versions.
+1. **Setup.** Load, align and landmark the phantom. Acquire the reference images and do the measurements. Record the scanner, software and interpreter versions.
 2. **Test 1.** It decides whether test 9 has an H/F step, whether the shifts in test 11 need an H/F component, and whether test 12 is possible.
 3. **Test 2.** Every later run uses the calibration. Do the flip-angle steps with one version (5 runs), then set the calibrated reference voltage again.
 4. **All six versions across the uniform section** (transverse, ACR slice 7), 400 Hz/pixel first, so that a dwell refusal shows before the other runs. The 6 runs (about 5 minutes) give the data for test 3, test 4, test 8 steps 1–3, test 14 (every version runs), test 16 item 1 and test 17 items 1, 2 and 4.
@@ -188,13 +269,17 @@ Before session 2: compute the filter response (test 5), which test 8 divides by.
 
 ### Session 2: widths and wall positions
 
-8. **Ramp pilot (test 7).** Set the landmark to ACR slice 1. For each width, run transverse and coronal with phase encode H>>F. Set the landmark back to slice 7.
+At the start: load, align and landmark the phantom, then acquire the reference images and do the measurements again.
+
+8. **Ramp pilot (test 7).** Put a second tape mark 60 mm toward the feet from the slice 7 mark, and landmark on it (ACR slice 1 is now Head 0). Acquire the transverse reference image at slice 1 and find the ramps. For each width, run transverse and coronal with phase encode H>>F. Then landmark on the slice 7 mark again, and acquire the reference images and do the measurements again.
 9. **Test 7, fine wall scans:** phase-encode and slice axis for each width. A fine scan takes 28 minutes (5 mm) or 34 minutes (3 mm), about 2 hours for all four. If time is short, run one fine scan, and compare it with the edge fit and the ramps before the others.
 10. **Test 9 steps 1–2:** the opposite walls, with coarse steps (about 14–18 minutes each).
 
 Before session 3: fit the edges, compare the widths with the ramps (test 7), and compute the wall midpoints and separations (test 9). If test 9 fails, stop: tests 10 and 11 would fail for the same reason, and a fix with NOPOS = 1 needs S8 first.
 
 ### Session 3: rotation, and the conditional and optional tests
+
+At the start: load, align and landmark the phantom, then acquire the reference images and do the measurements again.
 
 11. **Test 10:** in each orientation, a centred run and two shifted runs. The in-plane rotation and the phase-encode swap are sagittal.
 12. **Test 11.**
@@ -269,8 +354,8 @@ Pass when the signal outside is at noise level. Signal there means FID from the 
 
 Use a sagittal orientation with the readout along H/F, parallel to the phantom wall.
 
-1. Step the UI position Anterior across the wall along the phase-encode axis, in 0.5 mm steps over ±8 mm (5 mm version) or 0.25 mm steps over ±5 mm (3 mm version) around the wall position from the product images. Keep Left within 2 mm of the axis: a 2 mm error broadens the edge by about 0.1 mm. At each step, record the signal summed over the part of the profile in the uniform section, away from the bubble.
-2. Repeat along the slice axis: step Left across the side wall, with Anterior within 2 mm of the axis.
+1. Step the UI position Anterior across the wall along the phase-encode axis, in 0.5 mm steps over ±8 mm (5 mm version) or 0.25 mm steps over ±5 mm (3 mm version) around the wall position from the reference images (W3 in figure 2). Keep Left within 2 mm of the phantom centre: a 2 mm error broadens the edge by about 0.1 mm. At each step, record the signal summed over Head −5 to +5 mm of the profile. This region is symmetric about Head 0, so the sum does not depend on the readout direction.
+2. Repeat along the slice axis: step Left across the side wall (W1), with Anterior within 2 mm of the phantom centre.
 3. Differentiate signal against position to get each profile. Measure the FWHM and the 10–90 % edge width.
 
 Expected FWHM: about 4.7 mm along y and 5.1 mm along z (5 mm version), and 2.8 mm along y and 3.1 mm along z (3 mm version). Edges are about 1 mm in both. If test 1 found a clamped phase FOV, compare with the width implied there.
@@ -278,28 +363,28 @@ Expected FWHM: about 4.7 mm along y and 5.1 mm along z (5 mm version), and 2.8 m
 A fine scan takes about 28 minutes (5 mm) or 34 minutes (3 mm). Two ways to shorten it:
 
 - **Coarse steps.** Fit the edge with the shape that S6 predicts, with position and width as the parameters. If the fit matches the fine scan of one wall, use 1 mm steps (5 mm version) or 0.5 mm steps (3 mm version) for the other walls in tests 9 to 11.
-- **Ramps (pilot).** Place the column at ACR slice 1, with Anterior on one ramp (from the product image), readout R/L. In a transverse orientation the profile along the readout shows the z profile 10 times longer (about 51 mm FWHM for 5 mm). In a coronal orientation with phase encode H>>F, it shows the y profile. Each is one run. Run each ramp, or both at once if one column covers both, and combine the two FWHMs as the ACR formula does (width = 0.2 × top × bottom / (top + bottom)) to cancel phantom tilt. The 1 mm slot blurs the profile: include it in the predicted shape. If the ramp widths match the fine edge scans, use the ramps for the width comparisons in tests 12 and 16.
+- **Ramps (pilot).** Place the column at ACR slice 1, with Anterior on one ramp (from the reference image), readout R/L. In a transverse orientation the profile along the readout shows the z profile 10 times longer (about 51 mm FWHM for 5 mm). In a coronal orientation with phase encode H>>F, it shows the y profile. Each is one run. Run each ramp, or both at once if one column covers both, and combine the two FWHMs as the ACR formula does (width = 0.2 × top × bottom / (top + bottom)) to cancel phantom tilt. The 1 mm slot blurs the profile: include it in the predicted shape. If the ramp widths match the fine edge scans, use the ramps for the width comparisons in tests 12 and 16.
 
 ### 8. Readout profile along the column
 
 1. Place the column across the uniform section (transverse, readout R/L). Reconstruct all 512 pixels for each bandwidth, and divide by the filter response from test 5.
-2. Measure the inside diameter in the profile, between the 50 % points of the two walls. It should match the diameter measured along the same line on the product image (nominal 190 mm, 380 pixels at 0.5 mm).
+2. Measure the inside diameter in the profile, between the 50 % points of the two walls. It should match the diameter measured along the same line on the reference image (nominal 190 mm, 380 pixels at 0.5 mm).
 3. Measure the 10–90 % width of each wall along the profile. It should be about one to two pixels (0.5–1 mm).
 4. Shift the readout by 20 mm, then rotate in-plane by 180° on the UI. This reverses the readout direction, so the profile should mirror. The shift is needed because the profile of a centred column is symmetric. In the simulator (S3, in-plane 180°), the readout gradient reverses on the physical axis, and the logical waveforms and the scan headers do not change (no `REFLECT` flag).
 
-Pass when the diameter is within one pixel of the product image at all bandwidths. A consistent scale error means a readout gradient amplitude or FOV scaling error (see test 12).
+Pass when the diameter is within one pixel of the reference image at all bandwidths. A consistent scale error means a readout gradient amplitude or FOV scaling error (see test 12).
 
 ### 9. UI translation
 
 Do S2, S5 and S6 first. They give the offset of each pulse directly, so this
 test only has to confirm them on spins.
 
-1. **Select axes.** Scan across both opposite walls along each select axis (sagittal orientation, as in test 7): Left −95 and +95 mm on the slice axis, and Anterior −95 and +95 mm on the phase-encode axis. Test 7 gives one wall of each pair. Use the coarse steps from test 7 for the others. Find the 50 % point of each wall.
-2. The midpoint of each pair should match the phantom's axis on the product images, and the distance between them the diameter measured there. The midpoint checks the position, and the distance checks that the offsets scale with the shift. The walls are 95 mm off-centre, so this also checks the RF frequency offsets at large offsets.
+1. **Select axes.** Scan across both opposite walls along each select axis (sagittal orientation, as in test 7): W1 and W2 on the slice axis, and W3 and W4 on the phase-encode axis (figure 2). Centre each scan on the wall position from the reference images. Test 7 gives one wall of each pair. Use the coarse steps from test 7 for the others. Find the 50 % point of each wall.
+2. The midpoint of each pair should match the phantom's axis on the reference images, and the distance between them the diameter measured there. The midpoint checks the position, and the distance checks that the offsets scale with the shift. The walls are 95 mm off-centre, so this also checks the RF frequency offsets at large offsets.
 3. **Readout axis.** With the column across the uniform section (transverse, all 512 pixels), shift by +20 mm and −20 mm along the readout axis. Both walls should move in the profile by −20 mm and +20 mm (40 pixels), with the same diameter. This checks the ADC frequency offset that the interpreter derives from the readout gradient. Do not shift more than about 30 mm, or a wall leaves the band.
-4. **H/F.** Only if test 1 found that the scanner applies a UI shift along H/F: in a transverse orientation, scan across one end face along the slice axis (Head about ±74 mm). If the scanner moves the table instead, the interpreter never gets an H/F offset, and there is nothing to test.
+4. **H/F.** Only if test 1 found that the scanner applies a UI shift along H/F: in a transverse orientation, scan across one end face along the slice axis, at the Head position of the end face from the reference images. If the scanner moves the table instead, the interpreter never gets an H/F offset, and there is nothing to test.
 
-Pass when each wall is at the position expected from the product images, to within one pixel (0.5 mm).
+Pass when each wall is at the position expected from the reference images, to within one pixel (0.5 mm).
 
 If the walls are not where expected, the DSP does not apply the offsets as S2 read them. A fix that puts the offsets in the `.seq` file with NOPOS = 1 needs S8 first.
 
@@ -309,7 +394,7 @@ Do S3 first: it compares the physical gradients with the UI rotation in every
 orientation below. In each orientation, run the column through the centre of
 the phantom, then with a 20 mm readout shift and a shift along one select axis.
 Reconstruct all 512 pixels. From the UI rotation and position and the phantom
-position on the product images, compute where the column line crosses the walls
+position on the reference images, compute where the column line crosses the walls
 and end faces, and compare with the wall positions in the profile. Choose select
 shifts where these positions change quickly with the shift: in a transverse
 orientation, a column about 60 mm from the axis crosses 147 mm of solution, and
@@ -318,7 +403,12 @@ this length changes by about 1.6 mm for each mm of shift.
 - sagittal and coronal;
 - single-oblique (for example T>C 20°);
 - double-oblique (for example T>C 20° and >S 15°);
-- in-plane rotation (for example 20°), and the phase-encode direction swapped. Do these in a sagittal orientation, not transverse, where the circular cross-section hides them. In a sagittal orientation, a 20° in-plane rotation lengthens the 148 mm by about 1 mm for each degree, and swapping the phase-encode direction changes the length from 148 mm (readout H/F) to 190 mm (readout A/P).
+- in-plane rotation (for example 20°), and the phase-encode direction swapped. Do these in a sagittal orientation, not transverse, where the circular cross-section hides them. In a sagittal orientation, a 20° in-plane rotation lengthens the 148 mm by about 1 mm for each degree, and swapping the phase-encode direction changes the length from 148 mm (readout H/F) to 190 mm (readout A/P) (figure 4).
+
+![Readout lines for the in-plane checks](images/scanner-test-plan/sagittal-orientations.svg)
+
+*Figure 4. Readout lines of the in-plane checks, in a sagittal section through
+the phantom axis (Head up, Anterior left). To scale.*
 
 Pass when the wall positions in each orientation match the computed positions to within one pixel, with signal similar to transverse.
 
@@ -326,7 +416,7 @@ Pass when the wall positions in each orientation match the computed positions to
 
 Do S4 and S6 first. Use a double-oblique orientation with the column shifted along all three axes (for example 15 mm, −25 mm, 20 mm). Compare the wall positions in the profile with the computed positions (test 10), and do one coarse edge scan across a wall along each select axis (test 7). The wall is not parallel to an oblique column, so the edge scan gives the position of the column, but a wider edge than test 7.
 
-Pass when the wall and edge positions match the positions computed from the product images, to within one pixel.
+Pass when the wall and edge positions match the positions computed from the reference images, to within one pixel.
 
 ### 12. UI scaling (NOSCL = 0)
 
@@ -392,6 +482,17 @@ Run the three bandwidths of one width one after the other, with the same phantom
 Decide from these results which bandwidth to use.
 
 ## Results log
+
+### Setup record
+
+Record one row for each landmark: at the start of each session, and after each
+table move.
+
+| Session | Date | Coil elements | Weight entered | Landmark (ACR slice) | Phantom centre H, L, A (mm) | Tilt sagittal, coronal (°) | Wall positions L+, L−, A+, A− (mm) | Bubble | Uniform section (Head, mm) | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | |
+
+### Tests
 
 Record one row for each test and version that you run. Use the version name,
 for example `5mm_bw260`.

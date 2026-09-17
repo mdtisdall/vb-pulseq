@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" width="860" height="380" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <title>Loading the ACR phantom in the Head/Neck 20 coil (side view, not to scale)</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#222"/>
+    </marker>
+  </defs>
+  <rect width="860" height="380" fill="#ffffff"/>
+
+  <!-- magnet -->
+  <rect x="20" y="30" width="120" height="85" rx="8" fill="#d9dee5" stroke="#6b7785"/>
+  <rect x="20" y="235" width="120" height="85" rx="8" fill="#d9dee5" stroke="#6b7785"/>
+  <text x="80" y="70" text-anchor="middle">magnet</text>
+  <text x="80" y="87" text-anchor="middle">bore</text>
+
+  <!-- table -->
+  <rect x="60" y="262" width="780" height="14" fill="#b9c2cc" stroke="#6b7785"/>
+  <text x="760" y="296" text-anchor="middle">table</text>
+
+  <!-- coil posterior part -->
+  <path d="M190,262 L190,170 Q190,150 210,150 L220,150 L220,240 L440,240 L440,150 L450,150 Q470,150 470,170 L470,262 z" fill="#c9e3f5" stroke="#2f6f9f"/>
+  <text x="330" y="258" text-anchor="middle" fill="#1d4f75">Head/Neck 20: posterior part</text>
+  <!-- coil anterior part -->
+  <path d="M200,142 Q330,72 460,142" fill="none" stroke="#2f6f9f" stroke-width="10" stroke-linecap="round" opacity="0.55"/>
+  <text x="330" y="66" text-anchor="middle" fill="#1d4f75">anterior part: put on and lock</text>
+
+  <!-- pads -->
+  <rect x="226" y="222" width="30" height="16" rx="5" fill="#f3e3b5" stroke="#a5873a"/>
+  <rect x="404" y="222" width="30" height="16" rx="5" fill="#f3e3b5" stroke="#a5873a"/>
+  <text x="580" y="236">cradle or pads under</text>
+  <text x="580" y="252">and beside the phantom</text>
+  <line x1="576" y1="236" x2="438" y2="230" stroke="#a5873a" marker-end="url(#arrow)"/>
+
+  <!-- phantom -->
+  <rect x="245" y="128" width="170" height="94" rx="4" fill="#eef6ee" stroke="#2e7d32" stroke-width="2"/>
+  <text x="330" y="150" text-anchor="middle" font-weight="bold" fill="#2e7d32">NOSE (up)</text>
+  <text x="330" y="190" text-anchor="middle" fill="#2e7d32">ACR phantom</text>
+  <text x="330" y="206" text-anchor="middle" fill="#2e7d32">axis along H/F</text>
+  <text x="482" y="178" font-weight="bold" fill="#2e7d32">CHIN end</text>
+  <text x="482" y="194" fill="#2e7d32">(feet side)</text>
+  <line x1="479" y1="182" x2="419" y2="182" stroke="#2e7d32" marker-end="url(#arrow)"/>
+  <!-- bubble level -->
+  <rect x="285" y="116" width="36" height="12" rx="6" fill="#fff8d6" stroke="#8a6d00"/>
+  <circle cx="303" cy="122" r="3" fill="#8a6d00"/>
+  <text x="580" y="120">bubble level on top:</text>
+  <text x="580" y="136">level along H/F and L/R</text>
+  <line x1="576" y1="124" x2="324" y2="122" stroke="#8a6d00" marker-end="url(#arrow)"/>
+
+  <!-- laser -->
+  <line x1="352" y1="38" x2="352" y2="262" stroke="#c62828" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="580" y="30" fill="#c62828">laser on the landmark:</text>
+  <text x="580" y="46" fill="#c62828">first the etched centre mark,</text>
+  <text x="580" y="62" fill="#c62828">then the tape mark at ACR slice 7</text>
+  <line x1="576" y1="46" x2="356" y2="46" stroke="#c62828" marker-end="url(#arrow)"/>
+
+  <!-- directions -->
+  <line x1="300" y1="340" x2="160" y2="340" stroke="#222" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="310" y="345">Head: head first into the bore</text>
+  <line x1="560" y1="340" x2="700" y2="340" stroke="#222" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="550" y="345" text-anchor="end">Feet</text>
+  <line x1="820" y1="200" x2="820" y2="150" stroke="#222" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="820" y="216" text-anchor="middle">Anterior</text>
+</svg>

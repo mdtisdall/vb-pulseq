@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" width="900" height="520" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <title>Readout lines for the in-plane checks of test 10, sagittal section through the axis (Head up, Anterior left). 2 pixels per mm.</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#222"/>
+    </marker>
+  </defs>
+  <rect width="900" height="520" fill="#ffffff"/>
+
+  <line x1="40" y1="90" x2="40" y2="40" stroke="#222" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="40" y="30" text-anchor="middle">Head</text>
+  <line x1="90" y1="100" x2="40" y2="100" stroke="#222" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="95" y="104">Anterior</text>
+
+  <!-- phantom inside 190 x 148 mm, centre (330, 290) -->
+  <rect x="132" y="134" width="396" height="312" rx="6" fill="#cfd8dc" stroke="#546e7a"/>
+  <rect x="140" y="142" width="380" height="296" fill="#eef6ee" stroke="#2e7d32" stroke-width="2"/>
+  <ellipse cx="148" cy="232" rx="6" ry="16" fill="#ffffff" stroke="#8a6d00" stroke-width="2"/>
+
+  <!-- a: readout H/F through the centre, 148 mm -->
+  <line x1="330" y1="142" x2="330" y2="438" stroke="#1e88e5" stroke-width="4"/>
+  <!-- b: in-plane 20 degrees, end faces at +-74 mm, A offset 26.9 mm = 53.9 px -->
+  <line x1="276.1" y1="142" x2="383.9" y2="438" stroke="#2e7d32" stroke-width="4"/>
+    <path d="M330,215 A75,75 0 0,0 304.4,219.5" fill="none" stroke="#2e7d32" stroke-width="2"/>
+  <text x="300" y="206" fill="#2e7d32" text-anchor="end">20°</text>
+  <!-- c: readout A/P (phase encode swapped), 190 mm -->
+  <line x1="140" y1="290" x2="520" y2="290" stroke="#c62828" stroke-width="4"/>
+
+  <text x="600" y="150" fill="#1e88e5" font-weight="bold">Blue: readout H/F (phase encode A&gt;&gt;P).</text>
+  <text x="600" y="168" fill="#1e88e5">End face to end face: 148 mm.</text>
+  <text x="600" y="210" fill="#2e7d32" font-weight="bold">Green: in-plane rotation 20°.</text>
+  <text x="600" y="228" fill="#2e7d32">End faces at ±74 mm along H/F,</text>
+  <text x="600" y="246" fill="#2e7d32">26.9 mm apart along A/P: 157.5 mm.</text>
+  <text x="600" y="264" fill="#2e7d32">About 1 mm longer for each degree.</text>
+  <text x="600" y="306" fill="#c62828" font-weight="bold">Red: phase encode swapped</text>
+  <text x="600" y="324" fill="#c62828">(readout A/P). Wall to wall: 190 mm.</text>
+  <text x="600" y="342" fill="#c62828">At the anterior wall this line can</text>
+  <text x="600" y="360" fill="#c62828">cross the bubble: check the image.</text>
+  <text x="600" y="400">The lines are drawn through the</text>
+  <text x="600" y="418">phantom centre. The predictions use</text>
+  <text x="600" y="436">the measured centre, which can be</text>
+  <text x="600" y="454">a few mm from isocenter.</text>
+</svg>
