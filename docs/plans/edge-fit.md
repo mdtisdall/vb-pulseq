@@ -23,8 +23,10 @@ Input:
 - the raw data files (`.dat`, twix) of one edge scan, one file for each step;
 - the `.seq` file of the version that was run;
 - the part of the profile to sum (from and to, in mm along the readout,
-  relative to the UI position). The user chooses a part in the uniform
-  section, away from the bubble.
+  relative to the UI position). The scanner test plan uses −5 to +5 mm: the
+  UI position is at Head 0 (ACR slice 7), so this is Head −5 to +5 mm of the
+  uniform section. The region is symmetric, so the sum does not depend on the
+  readout direction.
 
 The command:
 
@@ -72,6 +74,21 @@ From [simulator-test-plan.md](../simulator-test-plan.md) and the code:
   steps (3 mm).
 - A wall scan uses a sagittal orientation with the readout along the phantom
   axis. The other select slab is inside the phantom at every step.
+
+From the scanner test plan (sections "Column placements", "Loading, alignment
+and landmark" and "Reference images and measurements"):
+
+- The patient position is head first supine. After the landmark, Head 0 is
+  ACR slice 7.
+- The wall scans are W1 and W2 (step Left across +95 and −95 mm, the slice
+  axis S) and W3 and W4 (step Anterior across −95 and +95 mm, the phase-encode
+  axis R). Head stays 0. Each scan is centred on the wall position from the
+  reference images.
+- The fine scans use W1 and W3. W4 is next to the bubble.
+- The table does not move during a scan. All the files of one scan have the
+  same table position.
+- The phantom tilt is 0.5° or less. Over the 10 mm region, this moves the wall
+  by 0.09 mm or less, so the model ignores the tilt.
 
 ## Terms
 
@@ -399,7 +416,7 @@ Tier reason: a clear specification that joins the modules of Phases A1 and B1.
 Owns: `src/vb_pulseq/edge_scan.py`.
 
 1. Implement `read_edge_scan`. Read each file with `twix.read_scan`. Compute the matrix with `orientation.logical_matrix` and the logical shift with `orientation.logical_shift`.
-2. Raise `ValueError` when the matrix of a file differs from the first file by more than 1e-6, or when the thickness differs.
+2. Raise `ValueError` when the matrix of a file differs from the first file by more than 1e-6, when the thickness differs, or when the table position differs.
 3. Find the step axis: R or S, the axis with the larger range of shifts. Raise `ValueError` when the other two shifts change by more than 0.01 mm, or when the readout shift (P) changes.
 4. For each file, compute `twix.profile` and sum it over `region_mm`. Raise `ValueError` when the region is outside the profile.
 5. Implement `wall_console_position`. Move the first position along the row of the step axis by (wall − first step position). Scanner coordinates to (dSag, dCor, dTra) use the same diagonal as `orientation.scanner_position`. Then use `orientation.position_to_console`.
@@ -420,6 +437,7 @@ Make a fake edge scan: sagittal geometry, 17 files with Left shifts from −4 to
 4. `test_region_outside_the_profile_raises`.
 5. `test_command_prints_the_fitted_wall`: `main` with a `.seq` file written to `tmp_path`. The printed wall is within 0.05 mm of the true wall.
 6. `test_wall_console_position_for_a_sagittal_scan`: sagittal eS = −X, so S = −Left. With Head 0 and Anterior 0, the wall at S = +1.3 mm gives Head 0, Left −1.3, Anterior 0.
+7. `test_read_edge_scan_rejects_different_table_positions`.
 
 ### Task B2.3: README row (T1, G1)
 
