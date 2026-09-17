@@ -3558,6 +3558,182 @@ samples, and that the magnitude away from the peak (index 0) is close to 0.
 
 **Assumptions:** None beyond the file's assumptions.
 
+### 3.15 ACR phantom crossings (`test_acr_phantom.py`)
+
+`vb_pulseq.acr_phantom` models the ACR phantom as a cylinder and finds where a
+column's line crosses it. `Phantom` holds the phantom's centre, in console
+Head/Left/Anterior, and its tilt of the phantom axis from the untilted axis
+(sagittal, coronal), in degrees. `line_crossings` gives the 0 or 2 points
+where a line, through a point and along a direction, crosses the cylinder
+wall or the two end planes, as `Crossing` objects with the distance along the
+line, the surface, whether the line enters the phantom there, and the
+incidence angle. `crossing_sensitivities` gives, for each crossing of a
+`SliceGeometry`'s column line, how far it moves for a 1 mm shift of the UI
+position along eR or eS, or a 1 degree in-plane rotation, by central
+difference.
+
+**Assumptions for the whole file:**
+
+- The phantom is an ideal cylinder with the inside dimensions from the ACR
+  Large Phantom Guidance: radius 95 mm, half-length 74 mm. It has no internal
+  structures and no bubble.
+- The tests use the orientation conventions of `orientation.py`, which come
+  from the IDEA simulator.
+- The expected values are analytic line-cylinder results.
+
+#### `test_centred_transverse_column_crosses_both_walls`
+
+**Checks:** For an untilted, centred phantom, a transverse column through the
+centre (eP = X) crosses the cylinder wall at -95 mm and +95 mm.
+
+**How:** The test builds a `Phantom` centred at the scanner isocentre, gets
+eP from `logical_matrix` for the transverse normal, and calls
+`line_crossings` from the isocentre along eP. It sorts the two crossings by
+`s_mm` and compares them with [-95.0, 95.0] within 1e-6 mm. It checks that
+both crossings' `surface` is "wall".
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_centred_sagittal_column_crosses_both_end_faces`
+
+**Checks:** For the same phantom, a sagittal column through the centre
+(eP = Z) crosses the end faces at -74 mm and +74 mm, and the crossing at
+-74 mm is the head end.
+
+**How:** The test gets eP for the sagittal normal and calls `line_crossings`
+from the isocentre. It sorts the two crossings by `s_mm` and compares them
+with [-74.0, 74.0] within 1e-6 mm. It checks that the crossing at -74 mm has
+`surface` "head end" and the crossing at +74 mm has `surface` "feet end".
+
+**Assumptions:**
+
+- Scanner +z is toward the feet, so the head end of the phantom is the
+  crossing at -74 mm along +eP.
+
+#### `test_offset_column_length_and_sensitivity`
+
+**Checks:** A transverse column 60 mm from the axis, along eR, is a chord of
+the 95 mm circle at 60 mm from its centre: length
+2 * sqrt(95**2 - 60**2) = 147.31 mm. The chord's length changes by
+-1.629 mm for each further mm of shift along eR.
+
+**How:** The test builds a point 60 mm from the isocentre along eR and calls
+`line_crossings` along eP. It compares the length (the difference of the
+sorted crossings' `s_mm`) with 147.31 mm within 0.01 mm. It then builds a
+`SliceGeometry` at the same point and orientation, calls
+`crossing_sensitivities`, and sorts the two (`Crossing`, `Sensitivity`)
+pairs by `s_mm`. It checks that the first pair's crossing is entering and the
+second's is not, then compares the second pair's `per_mm_r` minus the
+first's with -1.629 within 0.005.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_sagittal_inplane_rotation_length_and_sensitivity`
+
+**Checks:** A sagittal column with a 20 degree in-plane rotation has a chord
+length of 157.50 mm. The length's sensitivity to the in-plane rotation has a
+magnitude of 1.00 mm per degree.
+
+**How:** The test gets eP for the sagittal normal with `inplane_rot_rad` set
+to 20 degrees in radians, and calls `line_crossings` from the isocentre. It
+compares the chord length with 157.50 mm within 0.01 mm. It builds the
+matching `SliceGeometry`, calls `crossing_sensitivities`, sorts the two
+pairs by `s_mm`, checks that the first crossing is entering and the second
+is not, and compares the absolute difference of the second pair's
+`per_deg_inplane` minus the first's with 1.00 within 0.01.
+
+**Assumptions:**
+
+- The sign of the sensitivity depends on the rotation direction; the test
+  checks only its magnitude.
+
+#### `test_line_outside_the_phantom_has_no_crossing`
+
+**Checks:** A sagittal column more than 95 mm from the axis misses the
+phantom.
+
+**How:** The test builds a point at console Left 110, Anterior 110 and calls
+`line_crossings` along the sagittal eP. It checks that the result is an
+empty list.
+
+**Assumptions:** None.
+
+#### `test_tilted_phantom_lengthens_the_axial_line`
+
+**Checks:** A phantom with a 5 degree sagittal tilt, with a centred sagittal
+column, has a chord length of 148.56 mm: longer than the 148 mm inside
+length.
+
+**How:** The test builds a `Phantom` with `tilt_deg=(5.0, 0.0)` and calls
+`line_crossings` from the isocentre along the sagittal eP (no in-plane
+rotation). It compares the chord length with 148.56 mm within 0.01 mm.
+
+**Assumptions:**
+
+- The column stays parallel to the untilted axis while the phantom's own
+  axis tilts, so the column is no longer parallel to the phantom axis; this
+  is why the chord is longer than the phantom's length along its own axis.
+
+#### `test_phantom_centre_moves_the_crossings`
+
+**Checks:** A phantom centred at console Left 10, with a transverse column
+through the scanner isocentre (not re-centred on the phantom), crosses the
+wall at -85 mm and +105 mm.
+
+**How:** The test builds a `Phantom` with `centre_console_mm=(0.0, 10.0,
+0.0)` and calls `line_crossings` from the isocentre (not the phantom centre)
+along the transverse eP. It compares the sorted crossings' `s_mm` with
+[-85.0, 105.0] within 1e-6 mm.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_surface_change_gives_nan_sensitivity`
+
+**Checks:** A sagittal column through the centre, in-plane rotated by
+atan(95 / 74) (about 52.08 degrees) so that it meets the rim where the wall
+and an end face join, has a NaN `per_deg_inplane` sensitivity with a
+non-empty `note`.
+
+**How:** The test builds a `SliceGeometry` for the sagittal normal at this
+in-plane rotation, from the isocentre, and calls `crossing_sensitivities`.
+It checks that at least one of the two crossings has a NaN
+`per_deg_inplane`, and that every crossing with a NaN sensitivity has a
+non-empty `note`.
+
+**Assumptions:**
+
+- A +-0.5 degree change of the in-plane rotation moves this crossing between
+  the end face and the wall, which is why the central difference is NaN.
+
+#### `test_sagittal_tilt_moves_the_head_end_anterior`
+
+**Checks:** A phantom with a 2 degree sagittal tilt, with a transverse
+column with the phase encode swapped (eP = Y, in-plane rotation pi/2) at
+Head +50, crosses at Anterior -93.31 mm and +96.80 mm.
+
+**How:** The test builds a `Phantom` with `tilt_deg=(2.0, 0.0)`, gets eP for
+the transverse normal with `inplane_rot_rad` set to pi/2, and calls
+`line_crossings` from console Head +50. It compares the sorted crossings'
+`s_mm` with [-93.31, 96.80] within 0.01 mm.
+
+**Assumptions:**
+
+- The tilt moves the cross-section's circle off-centre along A/P away from
+  Head 0, which is why the two crossings are not symmetric around 0.
+
+#### `test_coronal_tilt_moves_the_head_end_left`
+
+**Checks:** The same setup with a 2 degree coronal tilt instead of a
+sagittal one, and a transverse column along L/R (eP = X, no in-plane
+rotation), crosses at Left -93.31 mm and +96.80 mm.
+
+**How:** The test builds a `Phantom` with `tilt_deg=(0.0, 2.0)`, gets eP for
+the transverse normal with no in-plane rotation, and calls `line_crossings`
+from console Head +50. It compares the sorted crossings' `s_mm` with
+[-93.31, 96.80] within 0.01 mm.
+
+**Assumptions:** None beyond the file's assumptions.
+
 ### 3.17 Edge-scan model (`test_edge_model.py`)
 
 `edge_model` gives the column profile of a `.seq` file along the logical step
