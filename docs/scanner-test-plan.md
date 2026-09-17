@@ -15,6 +15,11 @@ table move, and locked the slice thickness, the readout FOV and the phase FOV to
 the FOV definition. It is not known yet whether the scanner does the same: test 1
 checks both before the tests that shift or scale the column.
 
+All the tests use one ACR large MRI phantom (see [Phantom](#phantom)), except
+the optional test 13, which needs fat. The phantom has no small object, so the
+position tests use the phantom's inside walls, and the width tests can use its
+slice-thickness ramps.
+
 `vb-spin-echo` writes six versions: column width 5 mm or 3 mm, each with
 readout bandwidth 100, 260 or 400 Hz/pixel. Unless a test says otherwise, run
 it with the 260 Hz/pixel version of both widths. Test 16 compares the column
@@ -90,15 +95,47 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
   - The file name suffix identifies the gradient system. Run `imprint` on the console to find which `MP_GPA_*` file applies. pypulseq gives `MP_GPA_K2309_2250V_951A_AS82.asc` as an example name for a Prisma.
   - If you cannot copy the file from the host, request the parameters on the MAGNETOM forum.
   - The file is Siemens-confidential. Put it in `data/` (see `data/README.md`), which git-ignores `.asc` files, and do not commit it. Record its file name and the `imprint` output.
-- Phantoms:
-  - a large uniform water phantom with a flat, sharp edge (for the edge scans in test 7);
-  - a small vial (about 10 mm diameter) that you can place off-center (for tests 9 to 11);
-  - an object of known length along the column, for example two vials a measured distance apart (for test 8);
-  - optional: a fat/water phantom (for test 13).
-- Acquire a product localizer for each phantom setup, so you can place the column on it.
-- Unless a test says otherwise, place the column at isocenter in a transverse orientation, with the readout direction R>>L and the phase-encode direction A>>P.
+- Phantom: the ACR large MRI phantom in the head coil (see [Phantom](#phantom)). Optional: a fat/water phantom for test 13.
+- Acquire a product sagittal localizer. Also acquire product 2D images with 0.5 mm pixels or smaller, with distortion correction off: transverse at ACR slices 1 and 7, and sagittal and coronal through the phantom's axis. The tests take wall, ramp and bubble positions from these images. Distortion correction off gives the product images the same gradient non-linearity as the column, so a difference between them comes from the interpreter.
+- Unless a test says otherwise, place the column in a transverse orientation at ACR slice 7, at isocenter in L/R and A/P, with the readout direction R>>L and the phase-encode direction A>>P.
+- Set the H/F position of the phantom with the landmark (a table move), not with a UI shift, unless test 1 shows that the scanner applies a UI shift along H/F.
 - Use the same position, adjustments and receive coil for all versions, so that the comparisons in tests 16 and 17 are valid.
-- Reconstruction for the profile: Fourier transform of the 512 samples, then keep the central 256 pixels (the encoded 128 mm).
+- Reconstruction for the profile: Fourier transform of the 512 samples, then keep the central 256 pixels (the encoded 128 mm). The phantom is 190 mm across, more than 128 mm: tests 5, 8, 9, 10 and 11 use all 512 pixels (256 mm).
+- Each run is 10 TRs of 5 s (50 s). A scan with 33 steps takes about 28 minutes.
+
+### Phantom
+
+From the [ACR Large Phantom Guidance](https://mriquestions.com/uploads/3/4/5/7/34572113/largephantomguidance.pdf):
+an acrylic cylinder, inside diameter 190 mm and inside length 148 mm, filled
+with 10 mM NiCl₂ and 75 mM NaCl. Place it as for ACR scans: "NOSE" anterior,
+"CHIN" toward the feet, the centre mark at the centre of the coil, centred L/R
+and A/P, and level (use the bubble level). ACR slice locations are 10 mm apart:
+slice 1 is at the CHIN end and slice 7 is 60 mm from it.
+
+Parts of the phantom that the tests use:
+
+- **Uniform section** around ACR slice 7 (the ACR uniformity slice): only solution.
+- **Inside walls.** The cylinder wall is 95 mm from the axis. Across a 5 mm column, its curve differs from a plane by 0.03 mm, so it is a sharp, flat edge when the column is parallel to the axis. The flat end faces are 74 mm from the centre.
+- **Slice-thickness ramps** in ACR slice 1: two crossed 1 mm slots, filled with the solution, at a 10:1 slope to the transverse plane. A column along R/L through a ramp shows its H/F profile 10 times longer along the readout.
+- **Low-contrast sheets** at ACR slices 8 to 11: thin plastic sheets that appear as dips in a profile along H/F.
+- **Bubble.** A bubble of a few cm³ is left in the phantom on purpose. It is at the top (anterior). Find it on the product images and keep wall scans and profile sums away from it.
+
+Geometry that affects the tests:
+
+- **Symmetry.** In a transverse orientation the cross-section is a circle: an in-plane rotation, a phase-encode swap or a reversed readout does not change the profile of a centred column. In a sagittal or coronal orientation the cross-section is a 190 × 148 mm rectangle, and these changes are visible.
+- **Walls 95 mm off-centre.** Gradient non-linearity there moves the column a little. Compare with the product images with distortion correction off (see above).
+- **Readout band.** The 190 mm diameter fills ±95 mm of the ±128 mm oversampled band. A readout shift of more than about 30 mm moves a wall out of the band.
+- **Relaxation.** The NiCl₂ solution has shorter T1, T2 and T2* than water.
+
+Column placements used by the tests (shifts as Head, Left, Anterior):
+
+| Use | Orientation | Column | Tests |
+|---|---|---|---|
+| Uniform section | Transverse, readout R/L | ACR slice 7, Left 0, Anterior 0 | 2, 4, 5 (step 4), 8, 16, 17 |
+| Noise only | Sagittal, phase encode A>>P (readout H/F) | Left 110, Anterior 110: neither slab cuts the phantom | 5 |
+| Outside the column | Sagittal, readout H/F | Left 80, Anterior −80: both slabs cut the phantom, the column does not | 6 |
+| Walls | Sagittal, readout H/F | Step Left across ±95 mm (Anterior 0); step Anterior across ±95 mm (Left 0) | 7, 9 |
+| Ramps | Transverse (z width) or coronal with phase encode H>>F (y width), readout R/L | ACR slice 1, Anterior on a ramp | 7, 12 |
 
 ## What the simulator covers
 
@@ -114,9 +151,9 @@ The S tests are in [simulator-test-plan.md](simulator-test-plan.md).
 | 6. Crushers | Crusher areas as played (S1); in the simulator the UI cannot scale them (S7) | Residual signal outside the column |
 | 7. Cross-section | Predicted widths from the played waveforms (S6) | Measured widths |
 | 8. Readout profile | Readout amplitude and direction (S1, S3); the UI cannot change the readout FOV in the simulator (S7) | Measured length and edge width |
-| 9. UI translation | The shift on each logical axis, not the offset frequencies (S2, S5, S6) | The offset frequencies, which the simulator does not play: the vial runs on each axis |
-| 10. UI rotation | Physical gradients in every orientation (S3) | One oblique vial run |
-| 11. Rotation and shift | Offsets with rotation (S4, S6) | One combined vial run |
+| 9. UI translation | The shift on each logical axis, not the offset frequencies (S2, S5, S6) | The offset frequencies, which the simulator does not play: the wall positions on each axis |
+| 10. UI rotation | Physical gradients in every orientation (S3) | Wall positions in the profile in oblique orientations |
+| 11. Rotation and shift | Offsets with rotation (S4, S6) | One combined run |
 | 12. UI scaling | None: in the simulator the UI cannot change the FOV (S7) | Only if the scanner UI can change the FOV (test 1): then all of it |
 | 13. Chemical shift | None | All |
 | 14. Gradient load, PNS | Simulator messages, physical waveforms (S12) | Real PNS, heating, acoustic noise |
@@ -136,13 +173,13 @@ For each version:
 4. If the UI cannot show the column width, record the phase FOV that it uses instead. With NOSCL = 0, the interpreter may scale the y gradients by UI phase FOV ÷ column width. Compute the implied column width along y. Test 7 then measures the width to confirm.
 5. If the phase FOV is clamped, decide on a fix before further tests. Options: a larger phase FOV in the FOV definition and a thickness that matches it; or NOSCL = 1.
 6. S1 found in POET that the phase FOV is locked to the FOV definition (3.9 % and 2.3 %, below the nominal UI minimum of about 6.9 %), so steps 4 and 5 are expected not to apply. Confirm that the scanner UI does the same. In S7, POET also locked the slice thickness and the readout FOV: try to change each of the three fields on the scanner and record which ones revert. Because the phase FOV is below the UI minimum, also confirm that it stays at the column width after you save the protocol.
-7. **H/F shift.** In a transverse orientation, shift the column 10 mm H/F on the UI. Record whether the scanner shifts the FOV or moves the table. In the IDEA simulator, POET applied this shift as a table move (S2). If the scanner also moves the table, the steps that shift the column along H/F in tests 7, 9, 11 and 12 test the table position, not the interpreter's offsets: change them before those tests, as S2 and S4 did (a sagittal orientation for a slice-axis shift, and shifts without an H/F component).
+7. **H/F shift.** In a transverse orientation, shift the column 10 mm H/F on the UI. Record whether the scanner shifts the FOV or moves the table. In the IDEA simulator, POET applied this shift as a table move (S2). If the scanner also moves the table, a UI shift along H/F tests the table position, not the interpreter's offsets: test 9 skips its H/F step, and the shifts in test 11 need no H/F component, as in S4. The other tests place the column with shifts along L/R and A/P only.
 
 Pass when each file loads and the FOV and slice thickness shown match its FOV definition, or the clamped value and its effect are known.
 
 ### 2. RF power, B1 and SAR
 
-1. Run the transmitter calibration (adjustments) on the uniform phantom and record the reference voltage.
+1. Run the transmitter calibration (adjustments) on the phantom and record the reference voltage. The NaCl in the phantom loads the coil more like a head than plain water does.
 2. Start each protocol. Record the SAR and B1+rms that the scanner predicts, and any warning or refusal. The 180° peak B1 is 22.8 µT in all versions, so check it against the transmit coil's peak B1 limit.
 3. Flip-angle check: step the transmitter reference voltage ±20 % in 10 % steps. The echo amplitude should be highest at the calibrated value.
 
@@ -160,7 +197,7 @@ In the simulator (S10), all three bandwidths prepared and ran with no error, wit
 
 ### 4. Echo formation and timing
 
-1. In the uniform phantom, run each bandwidth. Each run acquires 10 averages.
+1. With the column across the uniform section, run each bandwidth. Each run acquires 10 averages.
 2. Export the raw data. Echo magnitude should peak at sample 257 of 512 (1-based). The interpreter writes `ushKSpaceCentreColumn` 256 (0-based), the same sample, and with ideal gradients the simulator puts the echo there (S9).
 3. Record the echo position in samples. A shift that grows with bandwidth points to a readout gradient delay: each 10 µs of delay moves the echo about 0.5, 1.3 and 2.0 samples at 100, 260 and 400 Hz/pixel. Estimate the delay from the three shifts.
 4. Check the echo phase and amplitude from one repetition to the next.
@@ -171,69 +208,83 @@ With ideal gradients (S9, S10 runs), k = 0 is on 0-based sample 255.999 at 100 H
 
 ### 5. Receive filter and oversampling
 
-1. Acquire noise-only data: the column in air, well away from the phantom, with the 400 Hz/pixel and 100 Hz/pixel versions.
+1. Acquire noise-only data with the 400 Hz/pixel and 100 Hz/pixel versions. Neither slab may cut the phantom: use a sagittal orientation with the column at Left 110, Anterior 110. If the UI does not allow that shift, use the largest one that keeps both slabs more than 95 mm from the phantom's axis.
 2. Average the power spectrum of the 512-sample noise over the repetitions.
 3. The spectrum should be flat over the central half (the encoded 128 mm) and roll off only in the outer half (the oversampled region).
-4. With the phantom, check that the profile has no aliasing or intensity roll-off inside the central 128 mm.
+4. With the column across the uniform section, check that the profile has no aliasing or intensity roll-off inside the central 128 mm. The solution fills ±95 mm, so the profile also shows the roll-off into the outer half. Keep the filter response (the square root of the noise spectrum) for test 8.
 
 Pass when the filter roll-off is outside the encoded FOV at both bandwidths.
 
 ### 6. Crushers and suppression outside the column
 
-1. Place the column in air just outside the uniform phantom, so that both the z slab and the y slab still cut through the phantom.
-2. Compare the signal with the column inside the phantom.
+1. Place the column just outside the phantom, with both the z slab and the y slab still cutting through it. This is possible only when the phantom's cross-section across the readout is not a rectangle aligned with the slabs, so use a sagittal orientation (readout H/F, along the phantom's axis) with the column at Left 80, Anterior −80. The column is 113 mm from the axis, and each slab cuts about 100 mm of solution.
+2. Compare the signal with the column inside the phantom (the same orientation at Left 0, Anterior 0).
+3. If there is signal, find which pulse it comes from: at Left 80, Anterior −110 only the 90° slab cuts the phantom, and at Left 110, Anterior −80 only the 180° slab does.
 
 Pass when the signal outside is at noise level. Signal there means FID from the 180° or spins refocused outside the column. The crushers use 3 cycles (about 6 cycles across the column after the 180°, with half the select lobe), fewer than in earlier versions, so this test checks that it is still enough. Test 16 compares how much gets through for the two widths.
 
 ### 7. Column cross-section (edge scans)
 
-1. Orient the phantom edge perpendicular to the phase-encode direction. Step the UI position across the edge along the phase-encode axis, in 0.5 mm steps over ±8 mm (5 mm version) or 0.25 mm steps over ±5 mm (3 mm version). At each step, record the signal integrated over the profile.
-2. Repeat along the slice axis.
+Use a sagittal orientation with the readout along H/F, parallel to the phantom wall.
+
+1. Step the UI position Anterior across the wall along the phase-encode axis, in 0.5 mm steps over ±8 mm (5 mm version) or 0.25 mm steps over ±5 mm (3 mm version) around the wall position from the product images. Keep Left within 2 mm of the axis: a 2 mm error broadens the edge by about 0.1 mm. At each step, record the signal summed over the part of the profile in the uniform section, away from the bubble.
+2. Repeat along the slice axis: step Left across the side wall, with Anterior within 2 mm of the axis.
 3. Differentiate signal against position to get each profile. Measure the FWHM and the 10–90 % edge width.
 
 Expected FWHM: about 4.7 mm along y and 5.1 mm along z (5 mm version), and 2.8 mm along y and 3.1 mm along z (3 mm version). Edges are about 1 mm in both. If test 1 found a clamped phase FOV, compare with the width implied there.
 
+A fine scan takes about 28 minutes (5 mm) or 34 minutes (3 mm). Two ways to shorten it:
+
+- **Coarse steps.** Fit the edge with the shape that S6 predicts, with position and width as the parameters. If the fit matches the fine scan of one wall, use 1 mm steps (5 mm version) or 0.5 mm steps (3 mm version) for the other walls in tests 9 to 11.
+- **Ramps (pilot).** Place the column at ACR slice 1, with Anterior on one ramp (from the product image), readout R/L. In a transverse orientation the profile along the readout shows the z profile 10 times longer (about 51 mm FWHM for 5 mm). In a coronal orientation with phase encode H>>F, it shows the y profile. Each is one run. Run each ramp, or both at once if one column covers both, and combine the two FWHMs as the ACR formula does (width = 0.2 × top × bottom / (top + bottom)) to cancel phantom tilt. The 1 mm slot blurs the profile: include it in the predicted shape. If the ramp widths match the fine edge scans, use the ramps for the width comparisons in tests 12 and 16.
+
 ### 8. Readout profile along the column
 
-1. Place the column through the object of known length. Reconstruct the profile for each bandwidth.
-2. Measure the length in the profile. It should match the known length (0.5 mm per pixel).
-3. Measure the 10–90 % width of a sharp edge along the profile. It should be about one to two pixels (0.5–1 mm).
-4. Rotate in-plane by 180° on the UI. This reverses the readout direction, so the profile should mirror. In the simulator (S3, in-plane 180°), the readout gradient reverses on the physical axis, and the logical waveforms and the scan headers do not change (no `REFLECT` flag).
+1. Place the column across the uniform section (transverse, readout R/L). Reconstruct all 512 pixels for each bandwidth, and divide by the filter response from test 5.
+2. Measure the inside diameter in the profile, between the 50 % points of the two walls. It should match the diameter measured along the same line on the product image (nominal 190 mm, 380 pixels at 0.5 mm).
+3. Measure the 10–90 % width of each wall along the profile. It should be about one to two pixels (0.5–1 mm).
+4. Shift the readout by 20 mm, then rotate in-plane by 180° on the UI. This reverses the readout direction, so the profile should mirror. The shift is needed because the profile of a centred column is symmetric. In the simulator (S3, in-plane 180°), the readout gradient reverses on the physical axis, and the logical waveforms and the scan headers do not change (no `REFLECT` flag).
 
-Pass when lengths are within one pixel of the known length at all bandwidths. A consistent scale error means a readout gradient amplitude or FOV scaling error (see test 12).
+Pass when the diameter is within one pixel of the product image at all bandwidths. A consistent scale error means a readout gradient amplitude or FOV scaling error (see test 12).
 
 ### 9. UI translation
 
 Do S2, S5 and S6 first. They give the offset of each pulse directly, so this
-test only has to confirm them on spins. With the small vial off-center, in a
-transverse orientation:
+test only has to confirm them on spins.
 
-1. Place the column through the vial on the localizer. Record the signal and the vial position in the profile.
-2. Shift the column by +10 mm and −10 mm along the phase-encode axis, then along the slice axis. The signal should drop to noise level.
-3. Shift by +20 mm and −20 mm along the readout axis. The vial should move in the profile by −20 mm and +20 mm (40 pixels), with the same signal. This checks the ADC frequency offset that the interpreter derives from the readout gradient.
-4. Move the vial about 50 mm off isocenter along each physical axis and repeat step 1. This checks that the interpreter's RF and ADC frequency offsets are right at larger offsets.
+1. **Select axes.** Scan across both opposite walls along each select axis (sagittal orientation, as in test 7): Left −95 and +95 mm on the slice axis, and Anterior −95 and +95 mm on the phase-encode axis. Test 7 gives one wall of each pair. Use the coarse steps from test 7 for the others. Find the 50 % point of each wall.
+2. The midpoint of each pair should match the phantom's axis on the product images, and the distance between them the diameter measured there. The midpoint checks the position, and the distance checks that the offsets scale with the shift. The walls are 95 mm off-centre, so this also checks the RF frequency offsets at large offsets.
+3. **Readout axis.** With the column across the uniform section (transverse, all 512 pixels), shift by +20 mm and −20 mm along the readout axis. Both walls should move in the profile by −20 mm and +20 mm (40 pixels), with the same diameter. This checks the ADC frequency offset that the interpreter derives from the readout gradient. Do not shift more than about 30 mm, or a wall leaves the band.
+4. **H/F.** Only if test 1 found that the scanner applies a UI shift along H/F: in a transverse orientation, scan across one end face along the slice axis (Head about ±74 mm). If the scanner moves the table instead, the interpreter never gets an H/F offset, and there is nothing to test.
 
-Pass when the signal appears only when the column goes through the vial, and the vial is at the position expected from the localizer, to within one pixel.
+Pass when each wall is at the position expected from the product images, to within one pixel (0.5 mm).
 
-If the column or the vial is not where expected, the DSP does not apply the offsets as S2 read them. A fix that puts the offsets in the `.seq` file with NOPOS = 1 needs S8 first.
+If the walls are not where expected, the DSP does not apply the offsets as S2 read them. A fix that puts the offsets in the `.seq` file with NOPOS = 1 needs S8 first.
 
 ### 10. UI rotation
 
 Do S3 first: it compares the physical gradients with the UI rotation in every
-orientation below. Repeat the vial test (test 9, step 1, one ±10 mm shift and one readout shift) in each orientation:
+orientation below. In each orientation, run the column through the centre of
+the phantom, then with a 20 mm readout shift and a shift along one select axis.
+Reconstruct all 512 pixels. From the UI rotation and position and the phantom
+position on the product images, compute where the column line crosses the walls
+and end faces, and compare with the wall positions in the profile. Choose select
+shifts where these positions change quickly with the shift: in a transverse
+orientation, a column about 60 mm from the axis crosses 147 mm of solution, and
+this length changes by about 1.6 mm for each mm of shift.
 
 - sagittal and coronal;
 - single-oblique (for example T>C 20°);
 - double-oblique (for example T>C 20° and >S 15°);
-- in-plane rotation (for example 30°), and the phase-encode direction swapped (A>>P and R>>L).
+- in-plane rotation (for example 20°), and the phase-encode direction swapped. Do these in a sagittal orientation, not transverse, where the circular cross-section hides them. In a sagittal orientation, a 20° in-plane rotation lengthens the 148 mm by about 1 mm for each degree, and swapping the phase-encode direction changes the length from 148 mm (readout H/F) to 190 mm (readout A/P).
 
-Pass when the column goes through the vial in each orientation, with signal similar to transverse, and the vial is at the expected profile position.
+Pass when the wall positions in each orientation match the computed positions to within one pixel, with signal similar to transverse.
 
 ### 11. Rotation and off-center together
 
-Do S4 and S6 first. Use a double-oblique orientation with the column shifted along all three axes (for example 15 mm, −25 mm, 20 mm). Repeat the vial test, one edge scan (test 7) along each select axis, and the length measurement (test 8).
+Do S4 and S6 first. Use a double-oblique orientation with the column shifted along all three axes (for example 15 mm, −25 mm, 20 mm). Compare the wall positions in the profile with the computed positions (test 10), and do one coarse edge scan across a wall along each select axis (test 7). The wall is not parallel to an oblique column, so the edge scan gives the position of the column, but a wider edge than test 7.
 
-Pass when the vial and edge positions match the localizer, and the widths and length match tests 7 and 8.
+Pass when the wall and edge positions match the positions computed from the product images, to within one pixel.
 
 ### 12. UI scaling (NOSCL = 0)
 
@@ -243,9 +294,9 @@ finds the same lock on the scanner, this test is not possible either: record
 that and skip it. Otherwise, do the steps below on each field that the scanner
 UI can change.
 
-1. Change the UI slice thickness to twice the column width (10 mm or 6 mm). In the uniform phantom, the signal should about double; an edge scan along z should give about twice the width.
+1. Change the UI slice thickness to twice the column width (10 mm or 6 mm). In the uniform section, the signal should about double; the ramp profile or an edge scan along z should give about twice the width.
 2. If the UI allows it, change the phase FOV and check the width along y in the same way.
-3. Change the UI readout FOV from 128 mm to 256 mm. If the interpreter scales Gx, the object in test 8 should appear half as long in pixels.
+3. Change the UI readout FOV from 128 mm to 256 mm. If the interpreter scales Gx, the diameter in test 8 should appear half as long in pixels.
 
 Pass when the widths and the profile scale follow the UI values. If they do not, the interpreter ignores the FOV definition for scaling: record this.
 
@@ -254,7 +305,7 @@ Pass when the widths and the profile scale follow the UI values. If they do not,
 - **Select axes.** With the 1 kHz RF bandwidth, fat (−3.4 ppm, about 420 Hz at 2.89 T) is selected about 0.42 column widths from water along both select axes: about 2.1 mm for the 5 mm version and 1.3 mm for the 3 mm version.
 - **Readout.** Fat is shifted along the profile by 4.2, 1.6 and 1.05 pixels (2.1, 0.8 and 0.52 mm) at 100, 260 and 400 Hz/pixel.
 
-In a fat/water phantom, edge scans for the fat signal should show the fat column displaced along y and z, and the fat profile shifted along the readout, by those amounts.
+The ACR phantom has no fat, so this test needs a separate fat/water phantom. In it, edge scans for the fat signal should show the fat column displaced along y and z, and the fat profile shifted along the readout, by those amounts.
 
 ### 14. Gradient load, PNS and acoustics
 
@@ -274,11 +325,11 @@ The simulator gives the expected headers (S9): 10 scans of 512 samples with `ush
 
 Run both widths at 260 Hz/pixel one after the other, with the same phantom, position, orientation, adjustments and number of repetitions. Compare:
 
-1. **Signal and SNR.** In the uniform phantom, the 3 mm profile should be about 0.36 of the 5 mm profile (ratio of the simulated column areas), with the same noise. Record the measured signal ratio and the SNR of each.
-2. **Measured widths.** Compare the edge-scan FWHM and edge widths from test 7 with the expected values. A 3 mm column whose width is much larger than 3 mm points to clamped phase FOV scaling (test 1) or a gradient amplitude error.
+1. **Signal and SNR.** In the uniform section, the 3 mm profile should be about 0.36 of the 5 mm profile (ratio of the simulated column areas), with the same noise. Record the measured signal ratio and the SNR of each.
+2. **Measured widths.** Compare the FWHM and edge widths from test 7 (edge scans or ramps) with the expected values. A 3 mm column whose width is much larger than 3 mm points to clamped phase FOV scaling (test 1) or a gradient amplitude error.
 3. **Minimum UI phase FOV.** Record whether the UI accepts the phase FOV for each width (test 1), and the effect on the measured y width. In S1 the UI kept the phase FOV of both widths at the FOV definition.
 4. **Suppression outside the column.** Compare the residual signal from test 6 as a fraction of the in-column signal. The 3 mm column has less signal, so the same leakage is a larger fraction of it.
-5. **Positioning accuracy.** Compare vial and edge positions from tests 9 to 11. An offset of about 1 mm is small for the 5 mm column and large for the 3 mm column.
+5. **Positioning accuracy.** Compare the wall positions from tests 9 to 11. An offset of about 1 mm is small for the 5 mm column and large for the 3 mm column.
 6. **Gradient load.** The 3 mm crushers and slice rephaser stay at 20 mT/m for longer (crushers 1.58 ms against 1.11 ms). Compare the results of test 14. In the simulator, the relative PNS level (threshold / limit) is 0.552 / 0.442 for 3 mm and 0.541 / 0.433 for 5 mm (transverse), and 0.555 / 0.444 and 0.543 / 0.434 (sagittal): about 2 % higher for 3 mm, with no stimulation.
 7. **Chemical shift.** If test 13 is done, compare fat displacement along y and z as a fraction of the column width (about the same for both).
 
@@ -291,7 +342,7 @@ Run the three bandwidths of one width one after the other, with the same phantom
 1. **SNR.** Expected relative SNR 1, 0.62 and 0.50 at 100, 260 and 400 Hz/pixel (SNR ∝ 1/√bandwidth). Record the measured SNR of each profile.
 2. **Echo position.** Compare the echo shifts from test 4, and the gradient delay they imply.
 3. **Dwell acceptance.** Record the result of test 3 for 400 Hz/pixel. The simulator accepted 4.9 µs (S10).
-4. **Profile sharpness.** Compare the edge width along the profile from test 8. At 100 Hz/pixel the 10 ms ADC is short against the T2* of water, so little blurring is expected at any of the three.
+4. **Profile sharpness.** Compare the edge width along the profile from test 8. At 100 Hz/pixel the 10 ms ADC is short against the T2* of water, so little blurring is expected at any of the three. The NiCl₂ solution has a shorter T2* than water: if the 100 Hz/pixel walls are wider, that is the cause.
 5. **Chemical shift.** If test 13 is done, compare the fat shift along the readout with 4.2, 1.6 and 1.05 pixels.
 6. **Filter roll-off.** Compare the noise spectra from test 5.
 7. **Gradient load.** Compare the results of test 14.
@@ -312,8 +363,8 @@ for example `5mm_bw260`.
 | 5 | | | | | |
 | 6 | | | | | |
 | 7 | | | | | FWHM y: , z: |
-| 8 | | | | | Measured length: |
-| 9 | | | | | |
+| 8 | | | | | Measured diameter: |
+| 9 | | | | | Wall separation L/R, A/P: |
 | 10 | | | | | |
 | 11 | | | | | |
 | 12 | | | | | |
