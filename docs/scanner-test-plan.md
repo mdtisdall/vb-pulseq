@@ -3,8 +3,9 @@
 Status (2026-09-16): simulator tests S1, S2, S3, S4, S5, S6 and S11 passed, S9
 passed for the bw260 versions, and S12 is recorded. S7 is not possible
 in the simulator: POET locks the slice thickness, the readout FOV and the phase
-FOV to the FOV definition, so the UI cannot scale any gradient. The other tests
-are not run yet.
+FOV to the FOV definition, so the UI cannot scale any gradient. S8 is
+conditional: run it only before a design that sets NOPOS or NOROT to 1. The other
+tests are not run yet.
 
 In the IDEA simulator, a UI shift along the table axis (H/F) cannot be tested:
 POET applies it as a table move, not as a shift of the FOV. The simulator tests
@@ -239,7 +240,7 @@ calculated offsets.
 offset there, the interpreter moves only along the slice normal, the refocused
 slab stays at the phase-encode center, and a shifted column loses its signal.
 Stop and change the design before scanner tests 9 to 11: either put the offsets
-in the file with NOPOS = 1, or use a rotated block for the 180°.
+in the file with NOPOS = 1 (run S8 first), or use a rotated block for the 180°.
 
 Result for case 1 (2026-09-16): the interpreter puts the shift on R, the axis
 of the 180° select gradient, so the sequence works as written, as far as
@@ -449,6 +450,19 @@ UI locks the same fields.
 
 ### S8. The flags (NOPOS, NOROT, NOSCL = 1)
 
+**Conditional.** Run S8 only before a design that sets NOPOS or NOROT to 1: for
+example, if scanner test 9 shows that the DSP does not place the column where
+the P/R/S shifts say, and the fix is to put the offsets in the `.seq` file with
+NOPOS = 1, or a variant fixes the column in scanner coordinates with NOROT = 1.
+
+The sequence as written does not need S8. It sets NOPOS = NOROT = NOSCL = 0
+explicitly, and S2, S3 and S4 showed that the interpreter then applies the UI
+position and rotation. An interpreter that reads the flags and one that always
+applies the UI give the same result for this file. The fallback that S2 case 1
+could have required (NOPOS = 1) is not needed, because case 1 passed. The Pulseq
+specification marks these labels as experimental, so check them before any
+design depends on them.
+
 Needs control files that set each flag to 1. `vb-spin-echo` does not write them
 yet.
 
@@ -457,7 +471,7 @@ yet.
 3. NOSCL = 1, UI slice thickness 10 mm: no gradient should change. Not possible in the simulator: POET locks the slice thickness (S7), so no UI change can show whether the interpreter reads NOSCL.
 
 Pass when each flag has its effect. This confirms that the interpreter reads
-the flags, so a pass in S2 is not an accident of the default behaviour.
+the flags, so a design that sets one to 1 can rely on it.
 
 ### S9. Raw data headers
 
@@ -678,6 +692,8 @@ transverse orientation:
 
 Pass when the signal appears only when the column goes through the vial, and the vial is at the position expected from the localizer, to within one pixel.
 
+If the column or the vial is not where expected, the DSP does not apply the offsets as S2 read them. A fix that puts the offsets in the `.seq` file with NOPOS = 1 needs S8 first.
+
 ### 10. UI rotation
 
 Do S3 first: it compares the physical gradients with the UI rotation in every
@@ -775,7 +791,7 @@ for example `5mm_bw260`.
 | S5 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass | All 12 runs of S1 and S2. Frequency/phase event: from 10 µs before to the end of each RF pulse, from 6 µs before to 4 µs after each ADC. RF pulses fill the select flat tops exactly; ADC 6 µs and 14 µs inside the readout flat top. Gradient over every RF pulse and ADC constant (spread 0.0000 %), other axes 0. |
 | S6 | 5mm_bw260 (S2 cases 0, 4a, 4b; S4 case 1) | 2026-09-16 | As S1 | Pass | `scripts/idea_sim_s6.py`. Column center error: 0.000 mm on R and S in every case, both offset-phase timings. FWHM: 4.721 to 4.722 mm (R), 5.120 to 5.121 mm (S). Echo sample 256.000; spin at the UI position at 0.000 px. Echo phase (from zSet / from the event): case 0 −90.0 / −90.0°, 4a +23.3 / +49.0°, 4b −20.1 / −18.0°, S4 case 1 +73.8 / +101.6°. Control: offsets 5 % too large move the S4 case 1 column by 5 % of its shift. |
 | S7 | All | 2026-09-16 | As S1 | Not possible | Gradients that the UI scales: none. POET locks the slice thickness, the readout FOV and the phase FOV to the FOV definition; an entered value reverts at once. |
-| S8 | | | | | |
+| S8 | | | | Conditional: not needed for the current design | Run only before a design that sets NOPOS or NOROT to 1. |
 | S9 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass for the bw260 versions; bw100 and bw400 not run | ushKSpaceCentreColumn: 256 (0-based, of 512) in every run, and k = 0 of the played gradients on sample 256.000. Ten ADC headers, 512 samples, `ushAcquisition` 0 to 9, other counters 0; an 11th header with 0 samples and `ACQEND`. Dwell 7500 ns (protocol). Flags: `ONLINE`; `FIRSTSCANINSLICE` first; `LASTSCANINSLICE`, `LASTSCANINMEAS`, `PHASEFFT` last; bit 19 (`SWAPPED`) with phase encode R>>L. The `.mdh` scan headers match `_INF`. |
 | S10 | | | | | Dwell times: |
 | S11 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass | Reference voltage: 250 V; V/Vref 90° / 180°: 0.517 / 1.940 (expected 0.520 / 1.941), from the root-sum-of-squares of the two channels (peaks 61 and 114 V, 230 and 427 V). Channel 1 / channel 0 amplitude 1.86 to 1.87, phase +130°. |
