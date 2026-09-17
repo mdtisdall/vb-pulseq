@@ -3765,3 +3765,126 @@ that `fit_edge` raises.
 second position equal to the first, and checks that `fit_edge` raises.
 
 **Assumptions:** None.
+
+### 3.19 The `vb-edge-fit` command (`test_edge_scan.py`)
+
+`read_edge_scan` reads the raw data files of an edge scan, one file for each
+step of a column across a phantom wall. It finds the logical step axis (R or
+S) from the file positions, checks that the files agree on orientation,
+thickness and table position, and sums each file's profile over a region of
+the readout. `wall_console_position` converts a wall position on the step
+axis to console Head, Left and Anterior. `main`, the `vb-edge-fit` command,
+reads the files and a `.seq` file, fits the wall with
+`vb_pulseq.edge_fit.fit_edge`, and prints the step table and the fit. The
+tests build a synthetic edge scan with fake Siemens raw data files: a
+sagittal slice (normal (1, 0, 0)), 17 files with Left from −4 to +4 mm in 0.5
+mm steps, a 128 mm readout FOV, 5 mm thickness, "HFS", table position 0, one
+channel, one ADC and 512 samples per file.
+
+**Assumptions for the whole file:**
+
+- The files are written by `twixtools.write_twix` through
+  `tests/tools/fake_twix.py`, not by a scanner.
+- Each fake file has one channel, one ADC and a flat profile along the
+  readout (a single non-zero raw-data sample at the DC index), so the region
+  sum does not test a real profile shape.
+- The profile direction on the scanner (the `readout_sign` argument of
+  `twix.profile`) is not tested.
+- For this sagittal geometry, `orientation.logical_matrix` gives eS = −X, so
+  the step axis is S and S = −Left. The flat amplitude of each file follows
+  `edge_signal` of the 5 mm "S" model (`edge_model(seq, "S")`, the default
+  complex profile) at the file's S position, for a wall at 1.3 mm, side +1
+  and a small baseline, the same construction as
+  `tests/tools/test_edge_fit.py`.
+
+#### `test_read_edge_scan_finds_the_slice_axis_and_positions`
+
+**Checks:** `read_edge_scan` picks axis "S", and its `u_mm`, `matrix` and
+`first_position_mm` match the expected values for the 17-file sagittal scan.
+
+**How:** The test compares `scan.u_mm` with S positions computed directly by
+`orientation.logical_shift`, within 0.001 mm, compares `scan.matrix` with the
+sagittal logical matrix, within 10⁻⁹, and compares `scan.first_position_mm`
+with the first file's (Left, 0, 0) position.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_read_edge_scan_rejects_a_changed_orientation`
+
+**Checks:** `read_edge_scan` raises `ValueError` when one file's slice normal
+differs from the first file's.
+
+**How:** The test writes the 17 files with file index 5 given a slice normal
+of (1, 0.1, 0) instead of (1, 0, 0), and checks that `read_edge_scan` raises.
+
+**Assumptions:**
+
+- The changed normal moves `logical_matrix` by more than `MATRIX_TOLERANCE`
+  (10⁻⁶). The test does not check the exact error message.
+
+#### `test_read_edge_scan_rejects_a_changed_readout_shift`
+
+**Checks:** `read_edge_scan` raises `ValueError` when one file's dTra
+position differs from the others, at a fixed sagittal normal.
+
+**How:** The test writes the 17 files with file index 5 given `dtra_mm=2.0`,
+and checks that `read_edge_scan` raises.
+
+**Assumptions:**
+
+- For this sagittal geometry, a dTra change moves the P shift, not the R or
+  S shift. Since the step axis is S, the changed P shift exceeds
+  `STEP_TOLERANCE_MM` (0.01 mm) across the files.
+
+#### `test_read_edge_scan_rejects_different_table_positions`
+
+**Checks:** `read_edge_scan` raises `ValueError` when one file's table
+position differs from the others.
+
+**How:** The test writes the 17 files with file index 5 given `table_mm=5.0`,
+and checks that `read_edge_scan` raises.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_region_outside_the_profile_raises`
+
+**Checks:** `read_edge_scan` raises `ValueError` when `region_mm` has no
+readout position inside a file's profile.
+
+**How:** The test calls `read_edge_scan` on the 17 files with `region_mm =
+(200.0, 210.0)`, outside the profile's position range (about −128 to +127.5
+mm, for a 128 mm readout FOV, 2x oversampling and 512 samples), and checks
+that it raises.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_command_prints_the_fitted_wall`
+
+**Checks:** `main`, run on the 17 fake files and the `.seq` file of the same
+sequence, prints a fitted wall within 0.05 mm of the true wall (1.3 mm).
+
+**How:** The test writes the `5mm_bw260` sequence to a `.seq` file, runs
+`main` with the file paths, `--seq` and `--region -5 5`, captures stdout, and
+finds the number after a "wall" label with a regular expression, so the
+comparison does not depend on the exact column layout of the printed step
+table and fit report.
+
+**Assumptions:**
+
+- A regular-expression match on the word "wall" finds the intended number.
+  The test does not check the rest of the printed output.
+
+#### `test_wall_console_position_for_a_sagittal_scan`
+
+**Checks:** For a sagittal scan whose first step is at S = 0, the console
+position of the wall at S = 1.3 mm is Head 0, Left −1.3, Anterior 0.
+
+**How:** The test builds an `EdgeScan` directly, with the sagittal logical
+matrix and `first_position_mm = (0, 0, 0)`, and compares
+`wall_console_position(scan, 1.3)` with the expected `(head_mm, left_mm,
+anterior_mm)`, each within 10⁻⁶.
+
+**Assumptions:**
+
+- eS = −X for this sagittal geometry, so S = −Left. The test does not
+  exercise the R axis or a non-sagittal geometry.
