@@ -4,11 +4,12 @@
 safe_pns_prediction code by Szczepankiewicz and Witzel for the SAFE model of
 Hebrank and Gebhardt. The model needs the scanner's gradient hardware
 parameters, which Siemens keeps in the gradient system's .asc file
-(MP_GPA_*.asc). The file is confidential and is not in this repository.
-Without it, the prediction uses pypulseq's example hardware, which is not a
-real scanner.
+(MP_GPA_*.asc, or MP_GradSys_*.asc on newer software). The files are
+confidential and are not in this repository (see data/README.md). Without them,
+the prediction uses pypulseq's example hardware, which is not a real scanner.
 """
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,9 @@ NO_GRADIENTS = "no gradients"
 # Samples within this fraction of the peak count as the peak. Identical TRs differ only by
 # rounding, so the peak time is in the first of them.
 PEAK_TOLERANCE = 1e-6
+# A line that includes another .asc file, for example the _GSWD_SAFETY.asc file with the
+# SAFE PNS parameters.
+INCLUDE_LINE = re.compile(r'^\s*\$INCLUDE\s+"?([^"\s]+)"?\s*$')
 
 
 @dataclass(frozen=True)
@@ -51,15 +55,51 @@ class PnsPrediction:
         return {axis: float(values.max()) for axis, values in self.axes.items()}
 
 
+def read_gradient_asc(path: str | Path) -> dict:
+    """The fields of the .asc file `path`, as pypulseq's `readasc` gives them, and the fields
+    of each file that a `$INCLUDE` line names. `readasc` ignores `$INCLUDE`. An included
+    file is in the same directory as the file that includes it, and its fields replace
+    fields with the same name."""
+    path = Path(path)
+    asc, _ = readasc(str(path))
+    for line in path.read_text().splitlines():
+        match = INCLUDE_LINE.match(line)
+        if match:
+            included = path.parent / match[1]
+            if not included.is_file():
+                raise FileNotFoundError(
+                    f"{path.name} includes {match[1]}, which is not in {path.parent}"
+                )
+            _merge(asc, read_gradient_asc(included))
+    return asc
+
+
+def _merge(into: dict, fields: dict) -> None:
+    for key, value in fields.items():
+        if isinstance(value, dict) and isinstance(into.get(key), dict):
+            _merge(into[key], value)
+        else:
+            into[key] = value
+
+
+def hardware_name(asc: dict) -> str:
+    """The component name in `asc`: `asCOMP[0].tName` in a scanner file, or `asCOMP.tName`.
+    pypulseq's `asc_to_hw` reads only `asCOMP.tName` and gives "unknown" for a scanner
+    file."""
+    comp = asc.get("asCOMP", {})
+    comp = comp.get(0, comp)
+    return comp.get("tName", "unknown")
+
+
 def pns_prediction(seq: pp.Sequence, asc_path: str | Path | None = None) -> PnsPrediction:
     """The SAFE PNS prediction for `seq`, with the hardware in the .asc file `asc_path`,
     or pypulseq's example hardware when it is None."""
     if asc_path is None:
         hw, hardware, asc_file = safe_example_hw(), EXAMPLE_HARDWARE, None
     else:
-        asc, _ = readasc(str(asc_path))
+        asc = read_gradient_asc(asc_path)
         hw = asc_to_hw(asc)
-        hardware, asc_file = hw.name, Path(asc_path).name
+        hardware, asc_file = hardware_name(asc), Path(asc_path).name
 
     if all(g is None for g in seq.get_gradients()):
         empty = np.zeros(0)

@@ -21,11 +21,10 @@ A gradient system has two files. Put both of them here:
   model parameters (`GradPatSup.Phys.PNS.flGSWD*`). The first file includes it
   with a `$INCLUDE` line.
 
-pypulseq's `.asc` reader does not follow `$INCLUDE`. It also ignores the lines
-after the first `### ASCCONV END ###`. Until `--gradient-asc` reads the include,
-give it one file that has the contents of the `_GSWD_SAFETY.asc` file in place
-of the `$INCLUDE` line, without that file's `### ASCCONV` lines. Keep that
-file in this directory too.
+Give `--gradient-asc` the first file. The PNS prediction also reads each file
+that a `$INCLUDE` line names, from the same directory, so keep the two files
+together. If the included file is not there, the prediction stops with an
+error that names it.
 
 ## Where to get the files
 
