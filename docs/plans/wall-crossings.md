@@ -1,6 +1,6 @@
 # Plan: wall crossings of the column in the ACR phantom
 
-Status: Phase A1 in review.
+Status: Phase A1 merged (#70). Phase A2 in review.
 
 Goal: add the command `vb-wall-crossings`. For each run, the command computes
 where the column line crosses the walls and end faces of the ACR phantom. For a
@@ -391,7 +391,8 @@ class Phantom:
     half_length_mm: float = HALF_LENGTH_MM
 
     def centre_scanner_mm(self) -> np.ndarray: ...
-    def axis_scanner(self) -> np.ndarray: ...  # unit vector; (0, 0, 1) with no tilt
+    # Unit vector toward the head end; (0, 0, -1) with no tilt.
+    def axis_scanner(self) -> np.ndarray: ...
 
 
 @dataclass(frozen=True)
