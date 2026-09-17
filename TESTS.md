@@ -3557,3 +3557,211 @@ and checks that the magnitude at position 0 is 5.0 times the number of
 samples, and that the magnitude away from the peak (index 0) is close to 0.
 
 **Assumptions:** None beyond the file's assumptions.
+
+### 3.17 Edge-scan model (`test_edge_model.py`)
+
+`edge_model` gives the column profile of a `.seq` file along the logical step
+axis of an edge scan, "S" (the excitation profile) or "R" (the refocusing
+profile), the same pulse choice as `column_cross_section`. `edge_signal` gives
+the fraction of that column's signal that is inside the phantom, for a column
+centred at each of a set of positions, a wall position, a width scale and a
+side. The tests use module-scoped fixtures that build `5mm_bw260` and
+`3mm_bw260`, as `test_column.py` does, and run for both versions and both
+axes.
+
+**Assumptions for the whole file:**
+
+- The model uses the ideal `.seq` waveforms, simulated by
+  `rf_profiles.pulse_profiles`. It ignores relaxation, gradient delays and the
+  receive coil sensitivity across the step range.
+- The default profile is complex: β² for "R", conj(Mxy) for "S" (see D7 in
+  `docs/plans/edge-fit.md`). The `model` fixture calls `edge_model(seq, axis)`
+  without `complex_profile`, so it uses this default. `|profile|` is the same
+  for the complex and the magnitude profile, so `fwhm_mm` is the same for both.
+  `edge_signal` differs a little along "S", and no test compares the two.
+- The same simulation assumptions as `test_rf_sim.py` and `test_column.py`
+  apply: no relaxation, no B1 or B0 error, the gradient constant during the
+  RF, and 401 positions from −2W to +2W (grid step W/100).
+
+#### `test_edge_model_widths_match_column_cross_section`
+
+**Checks:** `fwhm_mm` agrees with `column_cross_section`'s FWHM of the same
+pulse (excitation for "S", refocusing for "R"), within the grid step of
+`rf_profiles` (W/100).
+
+**How:** The test compares `model.fwhm_mm` with `cross.excitation.fwhm_m` (in
+mm) for axis "S", or `cross.refocusing.fwhm_m` for axis "R".
+
+**Assumptions:**
+
+- `column_cross_section`'s FWHM is measured on the same 401-point grid, with
+  no interpolation. `edge_model`'s FWHM is interpolated. The grid-step
+  tolerance allows for that difference.
+
+#### `test_edge_signal_is_zero_outside_and_one_inside`
+
+**Checks:** With the wall at 0, scale 1 and side +1, the inside fraction is
+below 0.01 at 3W outside the wall and above 0.99 at 3W inside.
+
+**How:** The test calls `edge_signal` at u_mm = −3W and u_mm = +3W and checks
+each fraction against its bound.
+
+**Assumptions:** None.
+
+#### `test_edge_signal_is_half_at_the_wall_for_a_symmetric_profile`
+
+**Checks:** With the column centred on the wall (1.7 mm), the fraction is 0.5
+within 0.01.
+
+**How:** The test calls `edge_signal` at u_mm equal to the wall position and
+compares the result with 0.5.
+
+**Assumptions:**
+
+- The profile is symmetric enough that half of it is on each side of its own
+  centre. The test does not check this separately.
+
+#### `test_edge_signal_side_mirrors_the_curve`
+
+**Checks:** For a wall at −0.6 mm, the curve for side −1 is the mirror image
+of the curve for side +1 about the wall.
+
+**How:** The test evaluates `edge_signal` at `wall + offsets` with side +1 and
+at `wall - offsets` with side −1, for 25 offsets from 0.1 mm to 3W. The two
+results must be equal within 10⁻⁶.
+
+**Assumptions:** None.
+
+#### `test_scale_changes_the_width_of_the_edge`
+
+**Checks:** The 10–90 % rise distance of the curve at scale 2 is twice the
+rise distance at scale 1, within 2 %.
+
+**How:** For each scale, the test evaluates `edge_signal` on 20001 positions
+over ±4W × scale around the wall (0), then reads back the positions where the
+signal is 10 % and 90 % by interpolating position against signal (the signal
+rises monotonically). The rise distance is the difference of those two
+positions.
+
+**Assumptions:**
+
+- The signal is monotonic enough over the evaluated range for this
+  interpolation to be valid. The test does not check monotonicity directly.
+
+#### `test_unknown_axis_raises`
+
+**Checks:** `edge_model` raises `ValueError` for an axis that is not "R" or
+"S".
+
+**How:** The test calls `edge_model(seq, "Q")` and checks that it raises.
+
+**Assumptions:** None.
+
+### 3.18 Edge fit (`test_edge_fit.py`)
+
+`fit_edge` fits `amplitude * edge_signal(model, u_mm, wall, scale, side) +
+baseline` to a measured or synthetic edge-scan signal, with
+`scipy.optimize.least_squares`. It tries `side` +1 and −1 and keeps the fit
+with the smaller sum of squares. `data_profile` and `data_widths` give a
+model-free FWHM and 10–90 % edge width from the derivative of the signal
+against step position. `coarse_fits` repeats `fit_edge` on evenly spaced
+subsets of the steps. The tests make synthetic scans with the "S" axis
+`edge_model` of `5mm_bw260`, with a true wall at +1.3 mm, scale 1.05,
+amplitude 100 and baseline 5, at 0.5 mm steps over ±8 mm around the wall
+unless a test says otherwise.
+
+**Assumptions for the whole file:**
+
+- The synthetic data comes from `edge_model` and `edge_signal`.
+  A mistake shared between the model and the fit is not caught by these
+  tests.
+- Only the "S" axis of `5mm_bw260` is used to build synthetic data. The "R"
+  axis and the 3 mm version are not exercised here.
+
+#### `test_fit_recovers_the_parameters_without_noise`
+
+**Checks:** Without noise, the fitted wall is within 0.01 mm of the true wall
+and the fitted scale is within 0.005 of the true scale.
+
+**How:** The test builds a noiseless signal at 0.5 mm steps over ±8 mm around
+the true wall, fits it, and compares `wall_mm` and `scale` with the true
+values.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_fit_recovers_the_wall_with_noise`
+
+**Checks:** With noise, every fitted wall is within 0.1 mm of the true wall,
+and the reported standard deviation, averaged over seeds, is between 0.3 and
+3 times the actual spread of the fitted walls.
+
+**How:** The test adds seeded Gaussian noise (standard deviation 2) to the
+clean signal, for seeds 0 to 19, and fits each noisy signal. It checks that
+every `wall_mm` is within 0.1 mm of the true wall. It compares the mean of
+the 20 `wall_sd_mm` values with the sample standard deviation (ddof 1) of the
+20 `wall_mm` values.
+
+**Assumptions:**
+
+- 20 seeds are enough for the reported standard deviation to fall within a
+  factor of 3 of the sample spread. The test does not check the reported
+  standard deviation against a closed-form value.
+
+#### `test_fit_finds_the_side`
+
+**Checks:** Data built with `side` −1 is fit with `side` −1.
+
+**How:** The test builds the synthetic signal with `side=-1` and checks that
+`fit_edge` returns `side == -1`.
+
+**Assumptions:** None.
+
+#### `test_data_widths_match_the_model`
+
+**Checks:** The FWHM from `data_widths`, on noise-free data, agrees with
+`model.fwhm_mm * scale` within 0.25 mm.
+
+**How:** The test builds a noiseless signal at 0.25 mm steps over ±8 mm
+around the true wall and compares the FWHM from `data_widths` with
+`model.fwhm_mm` times the true scale.
+
+**Assumptions:**
+
+- `data_widths` is measured on 0.25 mm steps, coarser than the model's
+  interpolated crossings. The 0.25 mm tolerance allows for that.
+
+#### `test_coarse_fits_agree_with_the_full_fit`
+
+**Checks:** For noise-free data at 0.5 mm steps and `every=2`, `coarse_fits`
+gives 2 fits, each with a wall within 0.02 mm of the full fit, and the
+result does not depend on the order of the input steps.
+
+**How:** The test compares each of the 2 fits from `coarse_fits` with the
+full fit from `fit_edge`. It then permutes the steps and signal with a
+seeded random permutation, runs `coarse_fits` again, and checks that the
+walls of the permuted result are equal, within 10⁻⁹, to the walls of the
+unpermuted result.
+
+**Assumptions:**
+
+- `coarse_fits` sorts by step position internally, so this test's permutation
+  check depends on that sort, not on `fit_edge` being order-independent by
+  itself.
+
+#### `test_too_few_steps_raises`
+
+**Checks:** `fit_edge` raises `ValueError` with fewer than 6 steps.
+
+**How:** The test fits the first 5 of the 0.5 mm-step positions and checks
+that `fit_edge` raises.
+
+**Assumptions:** None.
+
+#### `test_repeated_positions_raise`
+
+**Checks:** `fit_edge` raises `ValueError` when two steps share a position.
+
+**How:** The test takes the first 7 of the 0.5 mm-step positions, sets the
+second position equal to the first, and checks that `fit_edge` raises.
+
+**Assumptions:** None.

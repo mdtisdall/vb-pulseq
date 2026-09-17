@@ -1,6 +1,6 @@
 # Plan: edge fit for the wall scans
 
-Status: not started. No phase is merged.
+Status: Phase B1 in review.
 
 Goal: add the command `vb-edge-fit`. It reads the raw data files of one edge
 scan across a phantom wall, one file for each step. It fits the edge-scan
@@ -137,7 +137,7 @@ The main agent asks the user (AskUserQuestion) before the phase that needs the a
 | D4 | Branch type? | All | `feature`: the phases add a new command. |
 | D5 | Which fit library? | Phase B1 | `scipy.optimize.least_squares`. `scipy` is already in `uv.lock` through `sigpy`. Phase B1 adds it as a direct dependency, because the code imports it. |
 | D6 | Where does the predicted shape come from? | Phase B1 | From the `.seq` file, with `rf_profiles.pulse_profiles`. Not from the IDEA simulator files, which the scanner does not make. |
-| D7 | Does the model use the magnitude profile or the complex profile? | Task B1.2 | Not answered. Task B1.2 measures the difference. The main agent shows the numbers and asks. The proposed rule: use the complex profile if the wall position or the FWHM changes by more than 0.05 mm. |
+| D7 | Does the model use the magnitude profile or the complex profile? | Task B1.2 | The complex profile (default `complex_profile=True`). Task B1.2: fitting the complex edge with the magnitude model moves the wall by 0.0007 mm or less, but along S gives a FWHM 0.048 mm (5 mm) and 0.030 mm (3 mm) too small, with a shape residual of 1.3 % of the amplitude. Along R the two agree. |
 | D8 | Which phase carries this plan document? | Phase B1 | Phase B1, on branch `feature/edge-fit`. The plan goes to `main` with Phase B1. |
 
 ## Phase order and parallel work
