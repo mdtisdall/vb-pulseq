@@ -1,6 +1,6 @@
 # Scanner test plan: `vb-spin-echo` column spin echo with readout
 
-Status (2026-09-16): simulator tests S1, S2, S3, S4, S5 and S11 passed, S9
+Status (2026-09-16): simulator tests S1, S2, S3, S4, S5, S6 and S11 passed, S9
 passed for the bw260 versions, and S12 is recorded. S7 is not possible
 in the simulator: POET locks the slice thickness, the readout FOV and the phase
 FOV to the FOV definition, so the UI cannot scale any gradient. The other tests
@@ -370,8 +370,10 @@ play the offsets, so S5 cannot show it; S6 (echo phase) and the scanner can.
 
 ### S6. End-to-end simulation of the played waveforms
 
-This checks frequency, phase reference and timing together. No script does
-this yet.
+This checks frequency, phase reference and timing together.
+`scripts/idea_sim_s6.py` does it (see the script's docstring for the method):
+
+    nix develop --command uv run python scripts/idea_sim_s6.py RUN_DIR [RUN_DIR ...]
 
 The simulator waveforms do not include the offset frequencies (S2), so this
 test cannot take them from `_NC1` or `_RFP`. It must add the offset of each
@@ -390,6 +392,42 @@ within 0.1 mm of the UI position, the FWHM matches the unshifted case within
 appears at the center of the profile within 0.1 pixel. Record the echo phase of
 each case: a phase that changes with the shift is harmless for magnitude, but
 matters if averages are ever combined as complex data.
+
+Result (2026-09-16): pass for all four cases, with both timings of the offset
+phase. The script combines the two transmit channels by root-sum-of-squares
+(S11), takes the event phase from `_NC1`, and keeps the spin-echo pathway only.
+It is run two ways, because when the DSP starts the offset phase is not known
+(S5): from the frequency/phase event (zSet, on the gradient ramp) and from the
+RF pulse or ADC itself.
+
+| Case | Centre R, S (mm) | FWHM R, S (mm) | Echo sample (0-based) | Spin at UI position in profile | Echo phase: from zSet / from event |
+|---|---|---|---|---|---|
+| S2 case 0 | 0.000, 0.000 | 4.721, 5.121 | 256.000 | 0.000 px | −90.0° / −90.0° |
+| S2 case 4a | 0.000, 0.000 | 4.722, 5.121 | 256.000 | 0.000 px | +23.3° / +49.0° |
+| S2 case 4b | 0.000, 0.000 | 4.721, 5.120 | 256.000 | 0.000 px | −20.1° / −18.0° |
+| S4 case 1 | 0.000, 0.000 | 4.722, 5.121 | 256.000 | 0.000 px | +73.8° / +101.6° |
+
+The other shifted runs of S2 and S4 (cases 1, 2, 3 and the extra case 3 run,
+S4 case 2, and the 3 mm cases 1 and 2) also give centre 0.000 mm, echo sample
+256.000 and 0.000 px. The 3 mm FWHM is 2.834 × 3.073 mm (R × S). The FWHM
+matches the design values (4.7 × 5.1 mm and 2.8 × 3.1 mm).
+
+The zero errors follow from how S6 is built: the offsets come from the P/R/S
+shifts, which S2 found consistent with the UI position. As a control, offsets
+5 % too large move the S4 case 1 column by 5 % of its shift (−0.583 mm along R,
++0.284 mm along S, 0.35 mm in the profile), and no offsets put it outside the
+simulated plane. So S6 confirms that the played timing, RF, event phases and
+rotation give the column at the UI position with the design widths; only
+scanner test 9 checks that the DSP plays the offsets this way.
+
+The echo phase changes with the shift. When the offset phase starts at the RF
+pulse or ADC, the echo phase is −90° − 360° × frac(f90 × 3 ms) + 2 × 360° ×
+frac(f180 × 3 ms) − 360° × f_ADC × 1.924 ms, with f the offset of each event: the
+phase at the centre of each 6 ms pulse, and the ADC offset phase at the echo
+sample (256.5 dwell times after the ADC starts). Starting at the frequency/phase
+event adds the phase of the 6 to 10 µs before each event. The phase is the same
+in every TR, so averages at one position add in magnitude; it matters only if
+data from different positions are combined as complex data.
 
 ### S7. UI scaling (NOSCL = 0)
 
@@ -735,7 +773,7 @@ for example `5mm_bw260`.
 | S3 | 5mm_bw260 (every orientation); 3mm_bw260 (sagittal) | 2026-09-16 | As S1 | Pass | Transverse (S1), sagittal (S2 case 2 references), coronal, T>C 20°, T>C 20° >S 15°, in-plane 30°, phase encode R>>L (in-plane 90°), and an extra in-plane 180°. Every physical axis matches the `_INF` matrix applied to the `.seq` gradients within 0.23 µT/m (plateaus within 0.001 %), all 10 TRs, no timing change; one matrix in every block that plays an event. Matrices in the S3 section. ADC header quaternions: transverse (0.707, 0, 0, 0.707), sagittal (0.5, 0.5, 0.5, 0.5), coronal (0.707, −0.707, 0, 0), T>C 20° (0.696, 0.123, −0.123, 0.696), T>C 20° >S 15° (0.706, 0.031, −0.213, 0.674), in-plane 30° (0.866, 0, 0, 0.5), R>>L (1, 0, 0, 0), in-plane 180° (0.707, 0, 0, −0.707). |
 | S4 | 5mm_bw260 | 2026-09-16 | As S1 | Pass | Case 1 (double-oblique T>C 20° >S 15°, in-plane 30°; dSag 13, dCor 7): P/R/S +7.049 / −11.665 / +5.677 mm, within 0.00004 % of the rule; offsets 90° +1135 Hz, 180° −2333 Hz, ADC +3671 Hz; gradients match the rotated `.seq` file within 0.19 µT/m. Case 2 (phase encode R>>L, dSag 10): P/R/S 0 / −10 / 0 mm; 180° −2000 Hz, ADC 0; waveforms the same as the S3 swap run. A first case 2 run at in-plane 120° (P/R/S −5.000 / −8.660 / 0 mm) was replaced. PNS "No stimulation" (0.464 and 0.468). |
 | S5 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass | All 12 runs of S1 and S2. Frequency/phase event: from 10 µs before to the end of each RF pulse, from 6 µs before to 4 µs after each ADC. RF pulses fill the select flat tops exactly; ADC 6 µs and 14 µs inside the readout flat top. Gradient over every RF pulse and ADC constant (spread 0.0000 %), other axes 0. |
-| S6 | | | | | Column center error: ; FWHM: ; echo phase: |
+| S6 | 5mm_bw260 (S2 cases 0, 4a, 4b; S4 case 1) | 2026-09-16 | As S1 | Pass | `scripts/idea_sim_s6.py`. Column center error: 0.000 mm on R and S in every case, both offset-phase timings. FWHM: 4.721 to 4.722 mm (R), 5.120 to 5.121 mm (S). Echo sample 256.000; spin at the UI position at 0.000 px. Echo phase (from zSet / from the event): case 0 −90.0 / −90.0°, 4a +23.3 / +49.0°, 4b −20.1 / −18.0°, S4 case 1 +73.8 / +101.6°. Control: offsets 5 % too large move the S4 case 1 column by 5 % of its shift. |
 | S7 | All | 2026-09-16 | As S1 | Not possible | Gradients that the UI scales: none. POET locks the slice thickness, the readout FOV and the phase FOV to the FOV definition; an entered value reverts at once. |
 | S8 | | | | | |
 | S9 | 5mm_bw260, 3mm_bw260 | 2026-09-16 | As S1 | Pass for the bw260 versions; bw100 and bw400 not run | ushKSpaceCentreColumn: 256 (0-based, of 512) in every run, and k = 0 of the played gradients on sample 256.000. Ten ADC headers, 512 samples, `ushAcquisition` 0 to 9, other counters 0; an 11th header with 0 samples and `ACQEND`. Dwell 7500 ns (protocol). Flags: `ONLINE`; `FIRSTSCANINSLICE` first; `LASTSCANINSLICE`, `LASTSCANINMEAS`, `PHASEFFT` last; bit 19 (`SWAPPED`) with phase encode R>>L. The `.mdh` scan headers match `_INF`. |
