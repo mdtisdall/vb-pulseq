@@ -610,8 +610,8 @@ sequence uses is N/2.
 
 - The raw data header gives N/2 (0-based) as the k-space centre column for an
   ADC of N samples. The .seq file has no field for this; the Siemens
-  interpreter writes it. This is not yet confirmed in the twix header (see
-  TODO.md).
+  interpreter writes it. The IDEA simulator confirms 256 for 512 samples
+  (S9 in docs/scanner-test-plan.md).
 - The moment calculation is independent of pypulseq's k-space calculation, so
   this test and `test_readout_encodes_fov_at_resolution_with_oversampling`
   check the same thing by two methods.
