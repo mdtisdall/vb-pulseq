@@ -3734,6 +3734,224 @@ from console Head +50. It compares the sorted crossings' `s_mm` with
 
 **Assumptions:** None beyond the file's assumptions.
 
+### 3.16 Wall positions (`test_wall_positions.py`)
+
+`vb_pulseq.wall_positions` measures the ACR phantom walls in a reconstructed
+readout profile, against the predicted crossings from
+`vb_pulseq.acr_phantom.line_crossings`. `measure_walls` gives a `WallEdge` for
+each crossing: the 50 % point between a background and a plateau median, and
+the 10-90 % edge width, both found by linear interpolation between profile
+samples, or NaN with a note when they cannot be found. `filter_response`
+gives the relative amplitude response of the receive filter from noise-only
+scans, so a profile can be corrected for it before measurement.
+
+**Assumptions for the whole file:**
+
+- The profiles are synthetic: erf-smoothed rectangles on the 512-pixel,
+  0.5 mm grid, standing in for an ACR phantom section, not scanner data.
+  Where a test adds noise, it comes from a seeded generator
+  (`np.random.default_rng(0)`).
+- The 10-90 % edge width comes from linear interpolation between pixels. On
+  this 0.5 mm grid it comes out larger than the analytic width of the
+  Gaussian-blurred step (about 0.93 mm measured against about 0.87 mm
+  analytic), which the 0.1 mm test tolerance allows for.
+
+#### `test_measure_walls_finds_the_50_percent_points`
+
+**Checks:** The 50 % point of each wall edge is within 0.05 mm of the true
+edge position, both in the profile's own grid order and with the positions
+and the profile reversed.
+
+**How:** The test builds an erf-blurred rectangle profile of a 190 mm
+phantom section on the 0.5 mm grid, with walls at +-95 mm. It calls
+`measure_walls` with the two wall `Crossing`s that `line_crossings` would
+give for a centred transverse column, and checks that the measured 50 %
+points are -95 mm and +95 mm within 0.05 mm. It repeats the check with
+`x_mm` and the profile both reversed, as `readout_sign` -1 gives in
+`twix.profile`.
+
+**Assumptions:**
+
+- The rectangle edges fall exactly on a grid point, so the erf edge's 50 %
+  point is exactly at +-95 mm before measurement.
+
+#### `test_measure_walls_gives_the_edge_width`
+
+**Checks:** The measured 10-90 % edge width of the blurred rectangle is
+within 0.1 mm of the analytic width of a Gaussian-blurred step.
+
+**How:** The test uses the same profile. It compares each edge's
+`edge_width_mm` with `2 * norm.ppf(0.9) * sigma_mm`, the 10 %-to-90 % width
+of a normal CDF of standard deviation `sigma_mm`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_measure_walls_with_noise`
+
+**Checks:** With 2 % Gaussian noise added to the profile, the 50 % points
+are still within 0.2 mm of +-95 mm.
+
+**How:** The test adds noise from `np.random.default_rng(0)`, scaled to 2 %
+of the plateau, to the blurred rectangle profile, and checks the same two
+50 % points with a looser tolerance.
+
+**Assumptions:**
+
+- The noise seed is fixed, so the test does not show what happens for other
+  noise realizations.
+
+#### `test_background_outside_the_profile_is_zero_with_a_note`
+
+**Checks:** When a crossing's background window falls entirely outside the
+profile, `measure_walls` gives a background of 0 and a non-empty note.
+
+**How:** The test shortens the profile to +-97 mm, so the background window
+(3 to 15 mm beyond each wall) has no sample of the profile, and checks that
+`background` is 0.0 and `note` is not empty for both edges.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_missing_edge_gives_nan_with_a_note`
+
+**Checks:** A profile with no plateau-to-background step gives a NaN 50 %
+point and a non-empty note, for both crossings.
+
+**How:** The test uses a flat profile at the plateau value, and checks that
+`measured_mm` is NaN and `note` is not empty for both edges.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_filter_response_is_one_at_the_centre`
+
+**Checks:** `filter_response` recovers a known amplitude roll-off from
+noise-only scans: about 1 in the central half of the profile, tapering by a
+cosine to about 0.5 at the ends.
+
+**How:** The test builds a `Scan` of seeded white noise in the image domain,
+scaled by the known roll-off and transformed to k-space with the algebraic
+inverse of `twix.profile`'s transform, with 50 ADCs and 4 channels. It
+checks that `filter_response` has 512 values, that the centre value is
+within 10 % of 1, and that the other values, except the outer 5 pixels at
+each end, are within 10 % of the roll-off.
+
+**Assumptions:**
+
+- The outer 5 pixels at each end are excluded because the 9-pixel moving
+  average and the Fourier transform have edge effects there.
+- 50 ADCs and 4 channels make the power estimate stable enough for the 10 %
+  tolerance; the test does not check the estimate's variance directly.
+
+### 3.16.1 The `vb-wall-crossings` command (`test_wall_crossings.py`)
+
+`vb_pulseq.wall_crossings` is the `vb-wall-crossings` command. For each run
+(a raw data file or a protocol file) it reads the slice geometry, finds
+where the column line crosses the ACR phantom with `vb_pulseq.acr_phantom`,
+and prints the predicted crossings and their sensitivities. For a raw data
+file it also computes the readout profile with `vb_pulseq.twix.profile` and
+measures the walls in it with `vb_pulseq.wall_positions.measure_walls`,
+optionally after dividing by a noise-derived filter response.
+
+Every run in these tests is a transverse slice (`sNormal.dTra = 1`, no
+in-plane rotation), for which `orientation.logical_matrix` gives eP along
+the console Left direction. So a phantom centred at console Left L, with the
+UI position at the isocentre, gives predicted crossings of a centred,
+untilted phantom at L - 95 mm and L + 95 mm (radius 95 mm). A raw data
+run's target profile is a rectangle, 1 inside and 0 outside, with each edge
+smoothed by an erf of 0.8 mm FWHM on the 512-sample readout grid, so its
+50 % point sits at the rectangle's nominal edge.
+
+**Assumptions for the whole file:**
+
+- The raw data files are written by `twixtools.write_twix` through
+  `tests/tools/fake_twix.py`, not by a scanner.
+- In the raw data tests, the rectangle profile is offset from the predicted
+  wall position (0.6 mm, or 20.6 mm in the readout-sign test), so a
+  correctly measured wall is a different number from its prediction.
+- The command tests find numbers in the printed output by a
+  regular-expression value match, not by a fixed column, since the exact
+  layout of the output is not specified.
+- The readout sign on the scanner is not tested directly: only the
+  synthetic mirroring behaviour of `--readout-sign`, on profiles built by
+  inverting `twix.profile`'s transform, is checked.
+
+#### `test_protocol_file_prints_predictions_only`
+
+**Checks:** For a protocol file, which has no raw data, the command prints
+predicted crossings at -95 mm and +95 mm, and does not report a measured
+wall.
+
+**How:** The test writes a transverse protocol file at the isocentre, with
+the phantom centred at the isocentre, and runs `main` on it. It checks that
+the printed output has numbers within 0.05 mm of -95 mm and of 95 mm, and
+that "measured" (case-insensitive) does not appear.
+
+**Assumptions:**
+
+- The check for "measured" is a wording check on the output text, not a
+  check of its layout.
+
+#### `test_raw_data_file_prints_measured_walls`
+
+**Checks:** For a raw data file of a centred transverse column, the command
+prints both the predicted and the measured walls, and the measured walls
+are close to the offset rectangle's true edges.
+
+**How:** The test writes a fake twix file with a 190 mm rectangle profile
+(radius 95 mm) centred 0.6 mm from the phantom centre, and runs `main` with
+the phantom centred at the isocentre. It checks that "measured" appears in
+the output, that numbers near -95 mm and +95 mm appear (the predictions),
+and that numbers near -94.4 mm and +95.6 mm appear (the measured walls,
+0.6 mm from the predictions).
+
+**Assumptions:**
+
+- The 0.6 mm offset between the rectangle and the phantom centre means the
+  test cannot pass by printing the prediction twice; a correctly measured
+  wall must be a different number.
+
+#### `test_other_patient_position_stops`
+
+**Checks:** A patient position other than "HFS" or empty stops the command
+with `SystemExit`.
+
+**How:** The test writes a protocol file with `tPatientPosition` "FFS" and
+checks that `main` raises `SystemExit`.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_different_table_positions_warn`
+
+**Checks:** Two runs with different table positions (`lPtabAbsStartPosZ`)
+print a warning.
+
+**How:** The test writes two protocol files that differ only in
+`lPtabAbsStartPosZ`, runs `main` on both, and checks that "warning"
+(case-insensitive) appears in the output.
+
+**Assumptions:**
+
+- The phantom centre is valid for one table position only; the test checks
+  only that the command warns, not that its predictions change.
+
+#### `test_readout_sign_mirrors_the_profile`
+
+**Checks:** The same raw data file gives edges that mirror about 0 when
+`--readout-sign` is -1 instead of +1.
+
+**How:** The test writes one fake twix file with a rectangle profile
+centred at 20.6 mm along the readout (positions for readout sign +1). It
+runs `main` with `--readout-sign 1` and a phantom centred at console Left
+20, and checks that the measured edges are near -74.4 mm and +115.6 mm. It
+runs `main` again on the same file with `--readout-sign -1` and a phantom
+centred at console Left -20, and checks that the measured edges are near
+-115.6 mm and +74.4 mm.
+
+**Assumptions:**
+
+- Without the sign correctly mirroring the profile, no edge would fall
+  inside the 10 mm search window of these predictions, so the test would
+  fail rather than silently pass with the wrong sign.
+
 ### 3.17 Edge-scan model (`test_edge_model.py`)
 
 `edge_model` gives the column profile of a `.seq` file along the logical step

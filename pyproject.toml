@@ -16,6 +16,7 @@ vb-spin-echo = "vb_pulseq.spin_echo:main"
 vb-spin-echo-bandwidths = "vb_pulseq.bandwidths:main"
 seq-report = "vb_pulseq.report:main"
 vb-edge-fit = "vb_pulseq.edge_scan:main"
+vb-wall-crossings = "vb_pulseq.wall_crossings:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -252,7 +252,7 @@ compare data from the other tests.
 
 ### Before the first session
 
-- To do: a script that computes where the column line crosses the phantom's walls and end faces, for tests 10 and 11. Check it against the reference images.
+- The wall crossings: `vb-wall-crossings` (see README.md) computes where the column line crosses the phantom's walls and end faces for each run, and, for raw data, measures the walls in the profile (tests 8 to 11). Give it the phantom centre and tilt from the reference images. Check its predictions against the reference images before session 3. The profile direction (`--readout-sign`) is not known until test 9 step 3; until then it is +1.
 - The edge fit: `vb-edge-fit` (see README.md) fits a wall scan with the edge that the `.seq` file predicts, and gives the wall position, the column FWHM and the edge width. `--every 2` fits every second step, to show whether coarse steps are enough (test 7).
 
 ### Session 1: checks that can change the plan, and the uniform section
