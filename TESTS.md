@@ -3310,3 +3310,250 @@ with the same arguments. The second result must be equal to the first result
 before the change.
 
 **Assumptions:** None beyond the file's assumptions.
+
+### 3.13 Slice orientation (`test_orientation.py`)
+
+`vb_pulseq.orientation` holds the Siemens geometry conventions: `logical_matrix`
+gives the 3x3 matrix whose rows are the logical axes eP, eR and eS (readout,
+phase encode and slice) in scanner coordinates, head first supine, from a
+slice normal and an in-plane rotation. `logical_shift` gives the P/R/S shift
+of a slice position, using that matrix. `scanner_position`,
+`console_to_position` and `position_to_console` convert between the Siemens
+protocol axes (dSag, dCor, dTra), scanner coordinates and the console's Head,
+Left, Anterior display. `tests/tools/idea_orientations.py` holds
+reference matrices and shifts, read from the IDEA simulator runs S2, S3 and
+S4 of `docs/simulator-test-plan.md`.
+
+**Assumptions for the whole file:**
+
+- The reference matrices and shifts in `idea_orientations.py` come from the
+  IDEA simulator, not from the scanner. The scanner can use different
+  conventions; scanner tests 8 and 9 check the readout direction and the
+  shifts on the scanner (see `docs/plans/wall-crossings.md`).
+- No test covers the tie rule that `logical_matrix` uses when two absolute
+  components of the normal are equal (transverse before coronal before
+  sagittal). `idea_orientations.py`'s runs do not include this case.
+
+#### `test_logical_matrix_matches_idea_simulator`
+
+**Checks:** `logical_matrix` gives the same matrix as the IDEA simulator's
+event-block matrix, for the S3 orientations and S4 case 1.
+
+**How:** The test is parametrized over each orientation in
+`idea_orientations.ORIENTATIONS`. For each one, it computes
+`logical_matrix(normal, inplane_rot_rad)` and compares every element of the
+result with the reference matrix, within 1e-4.
+
+**Assumptions:**
+
+- The reference matrix of each orientation comes from
+  `SimulationProtocol_INF.dsv` of the matching IDEA simulator run, as
+  `idea_orientations.py` describes.
+
+#### `test_logical_matrix_is_a_rotation`
+
+**Checks:** For 50 random normals and in-plane angles, the matrix is
+orthonormal, has determinant +1, and its eS row follows the fact that
+eS = -(dSag, -dCor, -dTra) of the normal.
+
+**How:** A seeded random generator (seed 0) draws 50 unit normals and 50
+in-plane angles in [0, 2π). For each pair, the test checks that the matrix
+times its own transpose is the identity within 1e-12, that the determinant is
+1 within 1e-12, and that the eS row equals (-normal[0], normal[1], normal[2])
+within 1e-12.
+
+**Assumptions:** None beyond the file's assumptions.
+
+#### `test_logical_shift_matches_idea_prs_shift`
+
+**Checks:** `logical_shift` gives the same P/R/S shift as the IDEA simulator,
+for S2 cases 1, 2, 3, 4a and 4b, and S4 case 1.
+
+**How:** The test is parametrized over each run in `idea_orientations.SHIFTS`.
+For each one, it computes the logical matrix from the run's normal and
+in-plane rotation, then `logical_shift` from that matrix and the run's
+position. The result must equal the reference shift within 0.001 mm.
+
+**Assumptions:**
+
+- The reference shift of each run comes from the P/R/S shift of the
+  frequency/phase events in `SimulationProtocol_INF.dsv`, divided by
+  18286.07 units per mm, as `idea_orientations.py` describes.
+
+#### `test_console_position_round_trip`
+
+**Checks:** `console_to_position` converts Head 1, Left 2, Anterior 3 to
+(dSag, dCor, dTra) = (2, -3, 1), and `position_to_console` gives the input
+back.
+
+**How:** The test calls `console_to_position(1.0, 2.0, 3.0)` and compares the
+result with [2.0, -3.0, 1.0]. It then calls `position_to_console` on that
+result and compares it with (1.0, 2.0, 3.0).
+
+**Assumptions:** None.
+
+#### `test_phase_encode_swap_is_inplane_90_degrees`
+
+**Checks:** A transverse orientation with `dInPlaneRot` = π/2, the
+phase-encode swap, gives eP = Y and eR = -X.
+
+**How:** The test calls `logical_matrix` with normal (0, 0, 1) and
+`inplane_rot_rad` = π/2. It compares the eP row with [0, 1, 0] and the eR row
+with [-1, 0, 0], within 1e-9.
+
+**Assumptions:** None.
+
+### 3.14 Scanner raw data (`test_twix.py`)
+
+`vb_pulseq.twix` reads the slice geometry and the ADC data of a Siemens
+scanner run. `read_protocol_file` and `geometry_from_protocol` turn the
+ASCCONV block of a protocol text, from a stand-alone `.pro` file or from a
+`.dat` file's header, into a `SliceGeometry`. `read_scan` reads the
+image-scan ADCs of a `.dat` file with `twixtools`, into a `Scan`. `profile`
+Fourier-transforms the averaged ADCs of a `Scan` into a magnitude profile
+along the readout. `tests/tools/fake_twix.py` writes a `.dat`
+file with `twixtools.write_twix`, for a given geometry and given ADC data.
+
+**Assumptions for the whole file:**
+
+- `fake_twix.py` writes each `.dat` file with `twixtools.write_twix`, not a
+  real scanner. The tests check that `read_scan` reads back what
+  `write_fake_twix` wrote; they do not check the reader against a file that a
+  scanner produced.
+- `geometry_from_protocol`'s `table_position_mm` comes from
+  `lPtabAbsStartPosZ`. Its unit is not verified; `twix.py` says to compare it
+  only between runs.
+- The profile direction on the scanner, which value of `readout_sign` matches
+  increasing pixel index, is not known until scanner test 9 (see
+  `docs/plans/wall-crossings.md`, decision D8). The tests below check
+  `profile`'s own convention for `readout_sign`, not the scanner's readout
+  direction.
+
+#### `test_read_protocol_file_parses_ascconv`
+
+**Checks:** `read_protocol_file` reads the ASCCONV block of a protocol text
+file: a float value, a quoted string without its quotes, and tab-separated
+`key\t = \tvalue` lines like the IDEA files; a line outside the block is
+ignored.
+
+**How:** The test writes a short protocol text to `tmp_path`, with one line
+before the `### ASCCONV BEGIN ###` marker, three ASCCONV lines (a normal, a
+position and a quoted `tPatientPosition`), and one line after
+`### ASCCONV END ###`. It calls `read_protocol_file` and compares the result
+with a dict of the three expected keys and values.
+
+**Assumptions:** None.
+
+#### `test_geometry_from_protocol_defaults_missing_values_to_zero`
+
+**Checks:** `geometry_from_protocol` gives 0 for a missing numeric field and
+"" for a missing patient position, when only the normal is given.
+
+**How:** The test calls `geometry_from_protocol` with a mapping that has only
+`sSliceArray.asSlice[0].sNormal.dTra`. It checks that `position_mm` is
+(0, 0, 0), that `inplane_rot_rad`, `thickness_mm`, `readout_fov_mm`,
+`phase_fov_mm` and `table_position_mm` are each 0.0, and that
+`patient_position` is "".
+
+**Assumptions:**
+
+- Since normalizing an all-zero normal is undefined, only the normal is given
+  a nonzero value; every other field is left out of the mapping.
+
+#### `test_geometry_reads_patient_and_table_position`
+
+**Checks:** `geometry_from_protocol` reads `tPatientPosition` into
+`patient_position` and `lPtabAbsStartPosZ` into `table_position_mm`.
+
+**How:** The test builds a protocol mapping with `lPtabAbsStartPosZ` set to
+-120.0 and `tPatientPosition` "HFS". It checks that the geometry's
+`patient_position` is "HFS" and `table_position_mm` is -120.0.
+
+**Assumptions:** None beyond the file's assumption that the unit of
+`lPtabAbsStartPosZ` is not verified.
+
+#### `test_read_scan_keeps_image_adcs_in_order`
+
+**Checks:** `read_scan` returns the image-scan ADCs of a `.dat` file in
+acquisition order, as a complex array of shape (averages, channels, samples).
+
+**How:** The test builds 10 ADCs of 2 channels and 512 samples, each filled
+with a different constant (1 to 10), and writes them to a fake twix file with
+`write_fake_twix`. It calls `read_scan` and checks that `scan.path` is the
+file path, that `scan.data` has shape (10, 2, 512) and is complex, and that
+each ADC's data equals the constant of its row.
+
+**Assumptions:**
+
+- `write_fake_twix` writes one image-scan ADC for each row of `adc_data`, in
+  order, so an ADC that reads back with the constant of row i shows that
+  `read_scan` kept that order.
+
+#### `test_read_scan_rejects_adcs_of_different_sizes`
+
+**Checks:** `read_scan` raises `ValueError` when the image-scan ADCs of a file
+do not all have the same number of samples.
+
+**How:** The test writes a fake twix file with an object-dtype `adc_data`
+array of two rows of different shapes, (2, 512) and (2, 256) samples. It
+calls `read_scan` and checks that it raises `ValueError`.
+
+**Assumptions:**
+
+- `write_fake_twix` only iterates over the first axis of `adc_data` and
+  converts each row separately with `np.asarray`, so an object array of
+  differently shaped rows still writes a valid file with ADCs of different
+  sizes.
+
+#### `test_profile_puts_a_point_at_its_position`
+
+**Checks:** `profile` puts the magnitude peak of a k-space point object at
+the point's position: +20 mm with `readout_sign` 1, and -20 mm with
+`readout_sign` -1. The pixel size is 0.5 mm, for a 128 mm readout FOV, 2x
+oversampling and 512 samples.
+
+**How:** The test builds k-space samples `exp(2j*pi*k*x0)` for a point at
+x0 = 20 mm, with k = (n - N/2) / (N * pixel_mm) for each sample index n; this
+is the discrete Fourier transform of a pure complex exponential, so it gives
+a single peak at x0. It calls `profile` with `readout_sign` 1 and checks that
+position 0 is at pixel index N/2, that the pixel step is 0.5 mm, and that the
+peak is at +20 mm within half a pixel. It calls `profile` again with
+`readout_sign` -1 and checks that the peak is at -20 mm within half a pixel.
+
+**Assumptions:**
+
+- The k-space samples match `profile`'s own FFT convention: `ifftshift`
+  before the forward FFT so that sample N/2 is k = 0, then `fftshift` so that
+  position 0 is pixel N/2.
+
+#### `test_profile_averages_before_the_magnitude`
+
+**Checks:** Averaging 10 ADCs of the same signal plus independent noise,
+before taking the magnitude, lowers the noise level away from the signal peak
+by about the square root of 10, within 20 %.
+
+**How:** The test builds a point signal at position 0 plus independent
+complex Gaussian noise (seed 0), for 10 ADCs. It calls `profile` on the first
+ADC alone and on all 10 averaged, and takes the standard deviation of the
+magnitude at positions more than 2 mm from the peak, for each. It checks that
+the standard deviation of the 10-ADC profile is the standard deviation of the
+1-ADC profile divided by the square root of 10, within a relative 20 %.
+
+**Assumptions:**
+
+- This checks that `profile` averages the complex ADCs, which cancels
+  independent noise, rather than averaging already-computed magnitudes,
+  which would not.
+
+#### `test_profile_combines_channels_by_root_sum_of_squares`
+
+**Checks:** `profile` combines two channels, each with a point signal of a
+different constant amplitude at the same position, as the root-sum-of-squares
+of their magnitudes: 3 and 4 combine to 5.
+
+**How:** The test builds k-space data for two channels, one a constant 3.0
+and the other a constant 4.0, both a point at position 0. It calls `profile`
+and checks that the magnitude at position 0 is 5.0 times the number of
+samples, and that the magnitude away from the peak (index 0) is close to 0.
+
+**Assumptions:** None beyond the file's assumptions.
