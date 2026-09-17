@@ -23,7 +23,9 @@ Input for each run:
   session. A protocol file gives predictions only.
 
 Input for all runs: the phantom centre (Head, Left, Anterior, in mm, as the
-console shows it), and optionally the phantom tilt and the table position.
+console shows it) and the phantom tilt (sagittal and coronal, in degrees). The
+user measures both on the reference images of the scanner test plan (section
+"Reference images and measurements"), at the same landmark as the runs.
 
 Output for each run:
 
@@ -62,6 +64,22 @@ inside length is 148 mm. The wall is 95 mm from the axis. The end faces are
 
 From the sequence: 512 samples, 2× oversampling, 128 mm readout FOV, so one
 pixel of the full profile is 0.5 mm. Sample 256 (0-based) is k = 0.
+
+From the scanner test plan (sections "Loading, alignment and landmark" and
+"Reference images and measurements"):
+
+- The patient position is head first supine.
+- After the landmark, Head 0 is ACR slice 7. The phantom centre is a few mm
+  from isocenter. The user measures it for each landmark.
+- Sagittal tilt: the angle of the phantom axis in the sagittal plane. It is
+  positive when the head end of the axis is more anterior.
+- Coronal tilt: the angle of the phantom axis in the coronal plane. It is
+  positive when the head end of the axis is more to the left.
+- The table does not move between the reference images and the runs that use
+  them. After a table move, the user measures the phantom again.
+- The bubble is at the anterior wall. Internal structures (the slice 1 insert
+  and the sheets of slices 8 to 11) are inside the end faces, so the plateau
+  next to an end face can include them.
 
 ## Terms
 
@@ -104,7 +122,7 @@ The main agent asks the user (AskUserQuestion) before the phase that needs the a
 |---|---|---|---|
 | D1 | How do the tools get scanner data? | Phase A1 | Read the twix files with `twixtools` (PyPI, MIT). |
 | D2 | Where does the code go? | Phase A1 | Modules in `src/vb_pulseq`, console entry points, pytest tests, `TESTS.md` entries. |
-| D3 | How does the tool get the phantom position? | Phase A2 | The user enters the centre (Head, Left, Anterior) and the tilt from the product images. |
+| D3 | How does the tool get the phantom position? | Phase A2 | The user enters the centre (Head, Left, Anterior) and the tilt (sagittal, coronal), measured on the reference images with the sign rules of the scanner test plan. |
 | D4 | What is in scope? | All | Predictions, sensitivities and the wall measurement in the profile. No DICOM image fit. |
 | D5 | Branch type? | All | `feature`: the phases add new commands. |
 | D6 | Where does the raw data reader go? | Phase A1 | In this plan, Phase A1. The edge-fit plan uses it and waits for it. |
@@ -365,7 +383,10 @@ HALF_LENGTH_MM = 74.0
 @dataclass(frozen=True)
 class Phantom:
     centre_console_mm: tuple[float, float, float]  # Head, Left, Anterior
-    tilt_deg: tuple[float, float] = (0.0, 0.0)  # about the L/R axis, about the A/P axis
+    tilt_deg: tuple[float, float] = (
+        0.0,
+        0.0,
+    )  # sagittal (+: head end anterior), coronal (+: head end left)
     radius_mm: float = RADIUS_MM
     half_length_mm: float = HALF_LENGTH_MM
 
@@ -405,7 +426,7 @@ Tier reason: standard line and cylinder geometry, with some judgment for the edg
 Owns: `src/vb_pulseq/acr_phantom.py`.
 
 1. Implement the interface. Use `orientation.scanner_position` and `orientation.console_to_position` for the centre.
-2. Tilt the axis first about the scanner x axis (L/R), then about the scanner y axis (A/P).
+2. Make the axis from the tilts. In console directions, the axis toward the head end is (Head 1, Left tan(coronal tilt), Anterior tan(sagittal tilt)), normalized. Convert it to scanner coordinates with `orientation`.
 3. Intersect the line with the infinite cylinder. Then clip the result with the two end planes. Return no crossing when the line misses the phantom.
 4. When the line is parallel to the axis, use the end planes only.
 5. Name the end at larger Head "head end". Remember that scanner +z is feet, head first supine.
@@ -425,9 +446,11 @@ Build the geometries with `orientation.logical_matrix`. Write these tests:
 3. `test_offset_column_length_and_sensitivity`: transverse, column 60 mm from the axis along eR. The length inside is 147.31 mm (±0.01). The length changes by −1.629 mm (±0.005) for each mm of further shift.
 4. `test_sagittal_inplane_rotation_length_and_sensitivity`: sagittal, in-plane 20°. The length is 157.50 mm (±0.01). The length changes by 1.00 mm (±0.01) for each degree.
 5. `test_line_outside_the_phantom_has_no_crossing`: sagittal, Left 110, Anterior 110.
-6. `test_tilted_phantom_lengthens_the_axial_line`: tilt 5° about L/R, centred sagittal column. The length is 148.56 mm (±0.01).
+6. `test_tilted_phantom_lengthens_the_axial_line`: sagittal tilt 5°, centred sagittal column. The length is 148.56 mm (±0.01).
 7. `test_phantom_centre_moves_the_crossings`: centre at Left 10. A centred transverse column (eP = X) gives crossings at −85 and +105 mm.
 8. `test_surface_change_gives_nan_sensitivity`: a line that meets the edge of an end face.
+9. `test_sagittal_tilt_moves_the_head_end_anterior`: sagittal tilt +2°, a transverse column with the phase-encode direction swapped (readout A/P, eP = Y) at Head +50. The ellipse of the section is centred at Anterior +1.746 mm and has a half-axis of 95.058 mm along A/P. The crossings are at Anterior −93.31 and +96.80 mm (±0.01).
+10. `test_coronal_tilt_moves_the_head_end_left`: the same with coronal tilt +2° and a transverse column along L/R at Head +50. The crossings are at Left −93.31 and +96.80 mm (±0.01).
 
 ### Task A2.3: TESTS.md section (T1, G2)
 
@@ -495,8 +518,8 @@ Command line:
 
 ```
 vb-wall-crossings RUN [RUN ...] --phantom-centre HEAD LEFT ANTERIOR
-    [--phantom-tilt LR AP] [--table-position MM] [--readout-sign {1,-1}]
-    [--noise NOISE.dat [NOISE.dat ...]]
+    [--phantom-tilt SAGITTAL CORONAL] [--readout-sign {1,-1}]
+    [--window-mm MM] [--plateau-mm FROM TO] [--noise NOISE.dat [NOISE.dat ...]]
 ```
 
 ### Task A3.1: wall measurement code (T2, G1)
@@ -521,9 +544,9 @@ Owns: `src/vb_pulseq/wall_crossings.py`.
 1. Parse the options with `argparse`. Use the first line of the module docstring as the description.
 2. For each run, read a `.dat` file with `twix.read_scan` or a `.pro` file with `twix.read_protocol_file` and `geometry_from_protocol`.
 3. Stop with an error when the patient position is not "HFS" and not empty. For an empty value, print a warning.
-4. When `--table-position` is given and the file has another table position, print a warning.
+4. Print the table position of each run. When the runs have different table positions, print a warning: the phantom centre is valid for one table position only.
 5. Compute the matrix, the logical shift, the crossings and the sensitivities.
-6. For a `.dat` file, compute the profile. When `--noise` is given, divide the profile by the filter response. Measure the walls.
+6. For a `.dat` file, compute the profile. When `--noise` is given, divide the profile by the filter response. Measure the walls with `--window-mm` and `--plateau-mm` (defaults 10 mm and 3 to 15 mm). Print a note that the plateau of an end face can include internal structures.
 7. Print one block for each run. Use fixed-width columns, as `scripts/idea_sim_s6.py` does. Print positions in mm and in pixels (pixel = 256 + s / 0.5).
 8. Print the console position (Head, Left, Anterior) of the UI position, from `orientation.position_to_console`.
 
@@ -549,7 +572,7 @@ Owns: `tests/tools/test_wall_crossings.py`.
 1. `test_protocol_file_prints_predictions_only`: a transverse `.pro` text in `tmp_path`. The output has the crossings at ±95 mm and no measured column.
 2. `test_raw_data_file_prints_measured_walls`: a fake twix file of a centred transverse column, with k-space data of a 190 mm rectangle. The measured walls are within 0.1 mm of ±95 mm.
 3. `test_other_patient_position_stops`: "FFS" gives an error.
-4. `test_table_position_mismatch_warns`.
+4. `test_different_table_positions_warn`.
 5. `test_readout_sign_mirrors_the_profile`: a phantom centre at Left 20 gives crossings that change sign with `--readout-sign -1`.
 
 ### Task A3.5: README row (T1, G1)
