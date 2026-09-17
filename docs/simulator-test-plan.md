@@ -55,7 +55,7 @@ scanner tests that shift the column.
 - **No UI shift along H/F in the simulator.** POET in IDEA applies a UI shift along H/F (the table axis) as a table move, not as a shift of the FOV, so the interpreter gets no shift to apply. This may be a behaviour of IDEA only: scanner test 1 checks it on the scanner. For a shift along the slice axis, use a sagittal orientation (slice axis L/R). With the logical axes along the physical axes, one logical axis is always along H/F, so a transverse or sagittal shift can move at most two logical axes. A shift on all three logical axes needs an oblique orientation (S4).
 - Siemens patient-axis conventions can change the sign of an offset. The P/R/S rule above gives the expected sign; S2 checked it on each logical axis.
 - The `.seq` file runs 10 averages at TR 5 s (50 s). If the simulation is too slow, ask for a copy with one average.
-- The IDEA installation may have the gradient coil file (`MP_GPA_*.asc`) of the selected system. If it does, record its file name: it can replace the file from the scanner in the [scanner setup](scanner-test-plan.md#scanner-setup), if the system and software match. The file is Siemens-confidential: do not commit it.
+- The IDEA installation may have the gradient coil file (`MP_GPA_*.asc`) of the selected system. If it does, record its file name: it can replace the file from the scanner in the [scanner setup](scanner-test-plan.md#scanner-setup), if the system and software match. The file is Siemens-confidential: put it in `data/` (see `data/README.md`) and do not commit it.
 
 ## Simulator tests
 

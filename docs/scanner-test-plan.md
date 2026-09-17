@@ -89,7 +89,7 @@ Defaults of `SpinEchoParams`, Siemens 3T (B0 2.89 T). File names are
   - Older Windows software (VB to VE, n4 platform) keeps the file in `...\n4\pkg\MrServers\MrMeasSrv\Config\InitMeas\`. Do not use a file copied from a scanner with other software.
   - The file name suffix identifies the gradient system. Run `imprint` on the console to find which `MP_GPA_*` file applies. pypulseq gives `MP_GPA_K2309_2250V_951A_AS82.asc` as an example name for a Prisma.
   - If you cannot copy the file from the host, request the parameters on the MAGNETOM forum.
-  - The file is Siemens-confidential. Keep it outside this repository and do not commit it. Record its file name and the `imprint` output.
+  - The file is Siemens-confidential. Put it in `data/` (see `data/README.md`), which git-ignores `.asc` files, and do not commit it. Record its file name and the `imprint` output.
 - Phantoms:
   - a large uniform water phantom with a flat, sharp edge (for the edge scans in test 7);
   - a small vial (about 10 mm diameter) that you can place off-center (for tests 9 to 11);
