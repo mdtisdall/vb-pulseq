@@ -94,6 +94,12 @@ smallest width: 0.01 ms for the sequence diagram, 0.1 ms for the PNS chart,
 50 Hz for the spectrum, 1/80 of the full range for a pulse profile, and 4
 samples for the coherence pathways chart. The column cross-section has no zoom.
 
+## Scanner data analysis
+
+| Command | What it does |
+|---|---|
+| `vb-edge-fit FILE.dat [FILE.dat ...] --seq SEQ.seq --region FROM TO [--readout-sign {1,-1}] [--every N] [--complex \| --magnitude]` | Fits one edge scan across a phantom wall (scanner tests 7, 9 and 11), from one raw data file for each step. Reads the step axis and the step positions from the files, sums each profile over the region (mm along the readout from the UI position; the scanner test plan uses −5 5), and fits the edge that the `.seq` file predicts. Prints the wall position (logical mm and Head, Left, Anterior), the column FWHM and 10–90 % edge width from the fit and from the data, and, with `--every N`, the fits of every N-th step. The edge model uses the complex column profile unless `--magnitude` is given. |
+
 Run a command in the devShell, for example
 `nix develop --command uv run vb-spin-echo seq/`.
 

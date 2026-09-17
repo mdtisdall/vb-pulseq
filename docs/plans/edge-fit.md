@@ -1,6 +1,6 @@
 # Plan: edge fit for the wall scans
 
-Status: Phase B1 in review.
+Status: Phase B1 merged (#71). Phase B2 in review.
 
 Goal: add the command `vb-edge-fit`. It reads the raw data files of one edge
 scan across a phantom wall, one file for each step. It fits the edge-scan

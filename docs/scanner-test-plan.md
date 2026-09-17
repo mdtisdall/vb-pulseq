@@ -253,7 +253,7 @@ compare data from the other tests.
 ### Before the first session
 
 - To do: a script that computes where the column line crosses the phantom's walls and end faces, for tests 10 and 11. Check it against the reference images.
-- To do: the edge fit with the shape that S6 predicts (test 7), for the coarse wall scans.
+- The edge fit: `vb-edge-fit` (see README.md) fits a wall scan with the edge that the `.seq` file predicts, and gives the wall position, the column FWHM and the edge width. `--every 2` fits every second step, to show whether coarse steps are enough (test 7).
 
 ### Session 1: checks that can change the plan, and the uniform section
 
