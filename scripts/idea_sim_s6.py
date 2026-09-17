@@ -1,4 +1,4 @@
-"""S6 of docs/scanner-test-plan.md: Bloch simulation of the waveforms that the IDEA simulator played.
+"""S6 of docs/simulator-test-plan.md: Bloch simulation of the waveforms that the IDEA simulator played.
 
 Run it in the devShell, with one or more simulator output directories (each one has
 `SimulationProtocol.pro`, `SimulationProtocol_INF.dsv` and the waveform `.dsv` files):

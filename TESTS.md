@@ -222,7 +222,8 @@ faster. Some tests also use:
   checks the gradients after a rotation, where two axes that play at the same
   time add on one physical axis.
 - No test runs the sequence in a scanner simulator or on a scanner.
-  `docs/scanner-test-plan.md` lists those checks.
+  `docs/simulator-test-plan.md` and `docs/scanner-test-plan.md` list those
+  checks.
 
 #### `test_variants_cover_column_widths_and_bandwidths`
 
@@ -611,7 +612,7 @@ sequence uses is N/2.
 - The raw data header gives N/2 (0-based) as the k-space centre column for an
   ADC of N samples. The .seq file has no field for this; the Siemens
   interpreter writes it. The IDEA simulator confirms 256 for 512 samples
-  (S9 in docs/scanner-test-plan.md).
+  (S9 in docs/simulator-test-plan.md).
 - The moment calculation is independent of pypulseq's k-space calculation, so
   this test and `test_readout_encodes_fov_at_resolution_with_oversampling`
   check the same thing by two methods.
